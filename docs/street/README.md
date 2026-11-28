@@ -12,6 +12,10 @@ The camera follows across adjacent blocks. The ground, sky, city layers, and dir
 
 The screenshot fixtures include the crossing and arrival in `node test/shots.mjs`. The browser suite checks all four crossings, world-position and camera continuity, day rollover, pausing during travel, and mouse aiming on a later block. Run it with `npm run build`.
 
+The final full run passed 84 of 85 checks. Desktop controls, street crossings, and phone portrait and landscape controls passed with no console errors. All ten autoplay games finished, with six wins against an eight-win gate. The earlier run won eight, so the existing autoplay inconsistency remains a production-readiness gap. The touch split fixture now holds the simulation while delivering the tap so the projectile can remain airborne under software rendering.
+
+A separate mobile check passed touch aiming after arriving on the next block, pause/resume while crossing, and the visibility of the meal-time controls. These checks use Chrome with SwiftShader. Physical iPhone and iPad Safari validation remains pending.
+
 ## Next production pass
 
 The four existing boards share their platform heights and spans. Each needs a distinct route, escape options, and a deliberate combination of stealth and projectile challenges. Build and test those layouts before authoring the final surrounding architecture.
