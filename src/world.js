@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { M, RB, SP, CY, CA, CO, ell, put, toon, glowMat, rimU, RoundedBoxGeometry } from './gfx.js';
 import { rand, rng, lerp } from './util.js';
-import { G, ZONE, DUMP_X, DOOR_X, DOCK_Y, CAN_X, CS, THEMES } from './config.js';
+import { G, ZONE, DUMP_X, DOOR_X, DOCK_Y, CAN_X, CS, THEMES, STREET_SPAN } from './config.js';
 import { artMesh } from './art.js';
 
 function canvas(w, h, draw) {
@@ -117,8 +117,13 @@ function skyline(scene, { z, width, height, y0, color, density, glow, seedTall }
   }));
   a.position.set(700, y0 + height / 2, z);
   b.position.set(700, y0 + height / 2, z + 2);
-  scene.add(a, b);
-  return { mat: b.material, glow };
+  const tiles = [];
+  for (const tile of [-1, 0, 1]) {
+    const layers = tile === 0 ? [a, b] : [a.clone(), b.clone()];
+    for (const layer of layers) scene.add(layer);
+    tiles.push({ tile, layers });
+  }
+  return { mat: b.material, glow, tiles, width };
 }
 
 function cone(r, h, color, opacity) {
@@ -138,7 +143,7 @@ function cone(r, h, color, opacity) {
 }
 
 export function buildWorld(scene, view) {
-  const W = { t: 0 };
+  const W = { t: 0, offset: 0, lightOffset: 0 };
   scene.fog = new THREE.Fog(0x2b2457, 3800, 10500);
 
   // ---------- lights ----------
@@ -228,6 +233,14 @@ export function buildWorld(scene, view) {
     W.beams.push(b);
   }
 
+  // Keep one continuous sky and parallax city behind the street's local blocks.
+  const backdrop = new THREE.Group();
+  backdrop.name = 'Continuous sky and city';
+  for (const child of scene.children.slice()) {
+    if (!child.isLight && child !== moon.target) backdrop.add(child);
+  }
+  scene.add(backdrop);
+
   // ---------- alley ----------
   const asphalt = tex(canvas(512, 512, (g, w, h) => {
     g.fillStyle = '#525777'; g.fillRect(0, 0, w, h);
@@ -241,6 +254,7 @@ export function buildWorld(scene, view) {
   ground.position.set(700, 0, 6400);
   ground.receiveShadow = true;
   scene.add(ground);
+  const shared = new Set(scene.children);
   for (const x of [380, 640, 900, 1160]) {
     const line = new THREE.Mesh(new THREE.PlaneGeometry(10, 300), toon(0xe2ddc4, { rim: 0 }));
     line.rotation.x = -Math.PI / 2;
@@ -702,7 +716,7 @@ export function buildWorld(scene, view) {
     hemi.intensity = lerp(a.hemi, b.hemi, k);
     moon.color.copy(mix(a.key, b.key, k));
     moon.intensity = lerp(a.keyI, b.keyI, k);
-    moon.position.set(lerp(a.pos[0], b.pos[0], k), lerp(a.pos[1], b.pos[1], k), lerp(a.pos[2], b.pos[2], k));
+    moon.position.set(W.lightOffset + lerp(a.pos[0], b.pos[0], k), lerp(a.pos[1], b.pos[1], k), lerp(a.pos[2], b.pos[2], k));
     rimU.rimColor.value.copy(mix(a.rim, b.rim, k));
     const night = lerp(a.night, b.night, k), cloud = lerp(a.cloud, b.cloud, k);
     W.hour = hh; W.night = night;
@@ -756,6 +770,53 @@ export function buildWorld(scene, view) {
       s.position.set(s.userData.x + Math.sin(k * 5) * 6, 180 + k * 90, -60);
       s.material.opacity = Math.sin(k * Math.PI) * 0.55;
     }
+  };
+  W.block = new THREE.Group();
+  W.block.name = 'Active dumpster block';
+  for (const child of scene.children.slice()) {
+    if (!shared.has(child)) W.block.add(child);
+  }
+  scene.add(W.block);
+
+  // Static neighbors share geometry and textures. Only the active block runs
+  // the door, particles and local lights.
+  W.neighbors = THEMES.map((theme, index) => {
+    W.setComplex(index);
+    const block = W.block.clone();
+    block.name = theme.sign;
+    const remove = [];
+    block.traverse(node => {
+      if (node.isLight) remove.push(node);
+      if (!node.isMesh) return;
+      if (node.material === wall.material || node.material === W.neonMat || node.material === W.doorGlow.material) {
+        node.material = node.material.clone();
+      }
+    });
+    for (const node of remove) node.removeFromParent();
+    return block;
+  });
+  W.setComplex(0);
+  W.moveTo = offset => {
+    W.offset = offset;
+    W.block.position.x = offset;
+  };
+  scene.add(bounce.target);
+  W.followCamera = x => {
+    const focus = x - 600, delta = focus - W.lightOffset;
+    W.lightOffset = focus;
+    moon.position.x += delta;
+    moon.target.position.x += delta;
+    bounce.position.x += delta;
+    bounce.target.position.x += delta;
+    backdrop.position.x = x;
+    city.forEach((layer, index) => {
+      const scroll = ((-x * (.12 + index * .12)) % layer.width + layer.width) % layer.width;
+      for (const { tile, layers } of layer.tiles) {
+        for (const mesh of layers) mesh.position.x = 700 + scroll + (tile - 1) * layer.width;
+      }
+    });
+    ground.position.x = x + 700;
+    asphalt.offset.x = x / 11000 * 16;
   };
   return W;
 }

@@ -46,6 +46,9 @@ export const ROAM = {
   safeX: 135,      // and cannot see the raccoon this close to it
   giveUp: 1.4, blind: 3,   // a guard who cannot reach him gives up, then looks around for a while
 };
+export const STREET_SPAN = 3500;
+export const STREET_ENTRY = ROAM.xMin + 40;
+export const STREET_EXIT = 1290;
 // Floors are identical across every complex (so the slingshot, perch and camera framing never
 // have to move); what changes building to building is which ladders join them, where the cans
 // and guards sit, and who lives on the balconies.
