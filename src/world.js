@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { M, RB, SP, CY, CA, CO, ell, put, toon, glowMat, rimU, RoundedBoxGeometry } from './gfx.js';
 import { rand, rng, lerp } from './util.js';
-import { G, ZONE, DUMP_X, DOOR_X, DOCK_Y, CAN_X, CS, THEMES } from './config.js';
+import { G, ZONE, DUMP_X, DOOR_X, DOCK_Y, CAN_X, CS, THEMES, STREET_SPAN } from './config.js';
 import { artMesh } from './art.js';
+import { batchStatic } from './batch.js';
 
 function canvas(w, h, draw) {
   const c = document.createElement('canvas');
@@ -117,8 +118,13 @@ function skyline(scene, { z, width, height, y0, color, density, glow, seedTall }
   }));
   a.position.set(700, y0 + height / 2, z);
   b.position.set(700, y0 + height / 2, z + 2);
-  scene.add(a, b);
-  return { mat: b.material, glow };
+  const tiles = [];
+  for (const tile of [-1, 0, 1]) {
+    const layers = tile === 0 ? [a, b] : [a.clone(), b.clone()];
+    for (const layer of layers) scene.add(layer);
+    tiles.push({ tile, layers });
+  }
+  return { mat: b.material, glow, tiles, width };
 }
 
 function cone(r, h, color, opacity) {
@@ -138,7 +144,7 @@ function cone(r, h, color, opacity) {
 }
 
 export function buildWorld(scene, view) {
-  const W = { t: 0 };
+  const W = { t: 0, offset: 0, lightOffset: 0 };
   scene.fog = new THREE.Fog(0x2b2457, 3800, 10500);
 
   // ---------- lights ----------
@@ -228,6 +234,14 @@ export function buildWorld(scene, view) {
     W.beams.push(b);
   }
 
+  // Keep one continuous sky and parallax city behind the street's local blocks.
+  const backdrop = new THREE.Group();
+  backdrop.name = 'Continuous sky and city';
+  for (const child of scene.children.slice()) {
+    if (!child.isLight && child !== moon.target) backdrop.add(child);
+  }
+  scene.add(backdrop);
+
   // ---------- alley ----------
   const asphalt = tex(canvas(512, 512, (g, w, h) => {
     g.fillStyle = '#525777'; g.fillRect(0, 0, w, h);
@@ -241,6 +255,7 @@ export function buildWorld(scene, view) {
   ground.position.set(700, 0, 6400);
   ground.receiveShadow = true;
   scene.add(ground);
+  const shared = new Set(scene.children);
   for (const x of [380, 640, 900, 1160]) {
     const line = new THREE.Mesh(new THREE.PlaneGeometry(10, 300), toon(0xe2ddc4, { rim: 0 }));
     line.rotation.x = -Math.PI / 2;
@@ -482,6 +497,14 @@ export function buildWorld(scene, view) {
     return g;
   });
   W.stores.forEach((g, i) => { g.visible = i === 0; scene.add(g); });
+  const storefronts = ['', 'storefront-bakery', 'storefront-market', 'storefront-grill']
+    .map(name => name ? artMesh(name) : null);
+  for (const front of storefronts) {
+    if (!front) continue;
+    front.position.set(1150, 0, -350);
+    front.visible = false;
+    scene.add(front);
+  }
   W.smoke = [];
   for (let i = 0; i < 5; i++) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: softDot, transparent: true, opacity: 0, depthWrite: false, color: 0xc9ccd8, fog: true }));
@@ -517,6 +540,8 @@ export function buildWorld(scene, view) {
     W.neonLight.color.setHex(th.neon);
     wall.material.map = STORE_LOOKS[i].map;
     wall.material.needsUpdate = true;
+    wall.visible = !storefronts[i];
+    storefronts.forEach((front, j) => { if (front) front.visible = j === i; });
     W.stores.forEach((g, j) => { g.visible = j === i; });
     for (const m of W.smoke) m.visible = i === 3;
   };
@@ -619,6 +644,15 @@ export function buildWorld(scene, view) {
   W.canLid.add(M(new THREE.LatheGeometry(lidProf.map(([x, y]) => new THREE.Vector2(x, y)), 36), toon(0xa9b2c6, { rim: 0.4 }), 3));
   const handle = M(new THREE.TorusGeometry(10, 2.6, 8, 16, Math.PI), 0x7f8aa2, 1.6);
   W.canLid.add(put(handle, 0, 17, 0));
+  const authoredCan = artMesh('trash-can'), authoredCanLid = artMesh('trash-can-lid');
+  if (authoredCan) {
+    authoredCan.scale.set(50/33, 124/76, 50/33);
+    can.clear().add(authoredCan);
+  }
+  if (authoredCanLid) {
+    authoredCanLid.scale.set(1.5, 1, 1.5);
+    W.canLid.clear().add(authoredCanLid);
+  }
   W.canLid.position.set(0, 123, 0);
   can.add(W.canLid);
   can.position.set(CAN_X, 0, 0);
@@ -702,7 +736,7 @@ export function buildWorld(scene, view) {
     hemi.intensity = lerp(a.hemi, b.hemi, k);
     moon.color.copy(mix(a.key, b.key, k));
     moon.intensity = lerp(a.keyI, b.keyI, k);
-    moon.position.set(lerp(a.pos[0], b.pos[0], k), lerp(a.pos[1], b.pos[1], k), lerp(a.pos[2], b.pos[2], k));
+    moon.position.set(W.lightOffset + lerp(a.pos[0], b.pos[0], k), lerp(a.pos[1], b.pos[1], k), lerp(a.pos[2], b.pos[2], k));
     rimU.rimColor.value.copy(mix(a.rim, b.rim, k));
     const night = lerp(a.night, b.night, k), cloud = lerp(a.cloud, b.cloud, k);
     W.hour = hh; W.night = night;
@@ -756,6 +790,56 @@ export function buildWorld(scene, view) {
       s.position.set(s.userData.x + Math.sin(k * 5) * 6, 180 + k * 90, -60);
       s.material.opacity = Math.sin(k * Math.PI) * 0.55;
     }
+  };
+  W.block = new THREE.Group();
+  W.block.name = 'Active dumpster block';
+  for (const child of scene.children.slice()) {
+    if (!shared.has(child)) W.block.add(child);
+  }
+  scene.add(W.block);
+  for (const store of W.stores) batchStatic(store);
+  batchStatic(W.block, [wall, ...W.stores, ...storefronts.filter(Boolean), W.canLid, W.fan,
+    W.doorPanel, W.doorGlow, W.zoneBars]);
+
+  // Static neighbors share geometry and textures. Only the active block runs
+  // the door, particles and local lights.
+  W.neighbors = THEMES.map((theme, index) => {
+    W.setComplex(index);
+    const block = W.block.clone();
+    block.name = theme.sign;
+    const remove = [];
+    block.traverse(node => {
+      if (node.isLight) remove.push(node);
+      if (!node.isMesh) return;
+      if (node.material === wall.material || node.material === W.neonMat || node.material === W.doorGlow.material) {
+        node.material = node.material.clone();
+      }
+    });
+    for (const node of remove) node.removeFromParent();
+    return block;
+  });
+  W.setComplex(0);
+  W.moveTo = offset => {
+    W.offset = offset;
+    W.block.position.x = offset;
+  };
+  scene.add(bounce.target);
+  W.followCamera = x => {
+    const focus = x - 600, delta = focus - W.lightOffset;
+    W.lightOffset = focus;
+    moon.position.x += delta;
+    moon.target.position.x += delta;
+    bounce.position.x += delta;
+    bounce.target.position.x += delta;
+    backdrop.position.x = x;
+    city.forEach((layer, index) => {
+      const scroll = ((-x * (.12 + index * .12)) % layer.width + layer.width) % layer.width;
+      for (const { tile, layers } of layer.tiles) {
+        for (const mesh of layers) mesh.position.x = 700 + scroll + (tile - 1) * layer.width;
+      }
+    });
+    ground.position.x = x + 700;
+    asphalt.offset.x = x / 11000 * 16;
   };
   return W;
 }

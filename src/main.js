@@ -6,10 +6,11 @@ import { buildNav, newAgent, stepAgent, route, standingSpot, ropeSag } from './m
 import { buildMaze, slickMesh, sackMesh } from './mazeart.js';
 import { ik2 } from './rig.js';
 import { initAudio, sfx, toggleMute, isMuted } from './audio.js';
-import { rand, lerp, clamp, damp, smooth, angleDamp, seedRandom } from './util.js';
+import { rand, cosmeticRand, lerp, clamp, damp, smooth, angleDamp, seedRandom } from './util.js';
 import {
   G, STEP, STEP_MS, GRAV, AIR, RS, CAN_X, RAC_X, ZONE, DUMP_TOP, DOOR_X, DOCK_Y, DOCK_Z, STAND_X,
   MAX_PULL, MIN_PULL, POWER, SPEC, AMMO, LEVELS, MAZES, THEMES, ROAM, PERCH_X, ROPE_UP,
+  STREET_SPAN, STREET_ENTRY, STREET_EXIT,
 } from './config.js';
 import { makeBot } from './bot.js';
 import { artReady, loadArt } from './art.js';
@@ -23,16 +24,17 @@ const HIDE_HOW = TOUCH ? 'Hold the HIDE button' : 'Hold SPACE (or the HIDE butto
 const canvas = $('game'), wrap = $('wrap'), hideBtn = $('hideBtn'), overlay = $('overlay');
 const raidBtn = $('raidBtn'), trapBtn = $('trapBtn'), stickEl = $('stick'), knobEl = $('knob');
 const view = createView(canvas);
-const { scene, camera } = view;
+const { scene: renderScene, camera } = view;
+const scene = new THREE.Group();
+scene.name = 'Active gameplay';
 await loadArt();
-const world = buildWorld(scene, view);
-// Every complex (one per meal) gets its own apartment block, fire escape, cans, guards and window neighbours,
-// all built up front so switching levels is an instant swap with no rebuild hitch. Only the
-// active complex's group stays in the scene graph -- the rest are detached (not just hidden)
-// so three.js never has to walk three buildings' worth of idle geometry every frame.
+const world = buildWorld(renderScene, view);
+renderScene.add(scene);
+// Gameplay stays in local coordinates. Neighboring blocks are already positioned
+// along the street so crossing to the next meal does not replace the background.
 const navs = MAZES.map(m => buildNav(m));
-const mazeArts = navs.map((nv, i) => buildMaze(scene, nv, MAZES[i], i));
-mazeArts.forEach((m, i) => { m.group.visible = true; if (i !== 0) scene.remove(m.group); });
+const mazeArts = navs.map((nv, i) => buildMaze(renderScene, nv, MAZES[i], i));
+mazeArts.forEach(m => m.group.removeFromParent());
 let activeMazeIdx = 0;
 let nav = navs[0];
 let maze = mazeArts[0];
@@ -115,6 +117,32 @@ const boxes = [], projs = [], flying = [], parts = [], killQueue = [];
 const pouch = { x: REST.x, wy: REST.wy, vx: 0, vy: 0 };
 const cam = { D: 3000, off: 0, zoom: 1, up: 0, aspect: 1.78 };
 let closeUp = null;
+let travelX = STREET_EXIT;
+
+function updateStreetView() {
+  const slot = (day - 1) * LEVELS.length + activeMazeIdx;
+  const halfView = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.z * camera.aspect;
+  for (const block of world.neighbors) block.removeFromParent();
+  for (const art of mazeArts) art.group.removeFromParent();
+  for (const neighbor of [-1, 0, 1]) {
+    if (slot + neighbor < 0) continue;
+    const index = (activeMazeIdx + neighbor + LEVELS.length) % LEVELS.length;
+    const x = (slot + neighbor) * STREET_SPAN;
+    if (neighbor && (camera.position.x + halfView < x - 1750 || camera.position.x - halfView > x + 2000)) continue;
+    const group = mazeArts[index].group;
+    group.position.x = x;
+    renderScene.add(group);
+    for (const lamp of mazeArts[index].lamps) {
+      lamp.light.visible = Math.abs(x + lamp.light.position.x - camera.position.x) < halfView + 600;
+    }
+    if (neighbor) {
+      const block = world.neighbors[index];
+      block.position.x = x;
+      renderScene.add(block);
+    }
+  }
+  world.followCamera(camera.position.x);
+}
 
 const hideHeld = () => hideKey || hideBtnDown || (where === 'perch' && keys.d);
 const curAmmo = () => ammoOverride || stash[0] || null;
@@ -202,7 +230,8 @@ function removeObj(list, o) {
 
 const partGeo = new THREE.BoxGeometry(1, 1, 1);
 const partMats = new Map();
-function burst(x, y, z, n, color, speed, size, grav = 900, rnd = rand) {
+function burst(x, y, z, n, color, speed, size, grav = 900) {
+  const rnd = cosmeticRand;
   let mat = partMats.get(color);
   if (!mat) { mat = new THREE.MeshToonMaterial({ color }); partMats.set(color, mat); }
   for (let i = 0; i < n; i++) {
@@ -277,6 +306,7 @@ function clearLevel() {
   for (const f of flying) scene.remove(f.mesh);
   for (const p of parts) scene.remove(p.m);
   flying.length = parts.length = killQueue.length = 0;
+  Engine.clear(engine);
   for (const d of trail) d.visible = false;
 }
 
@@ -284,8 +314,6 @@ function clearLevel() {
 // with the same index: it just re-arms the residents' sporadic timers.
 function activateMaze(i) {
   if (activeMazeIdx !== i) {
-    scene.remove(mazeArts[activeMazeIdx].group);
-    scene.add(mazeArts[i].group);
     for (const g of guards) { g.active = false; g.outer.visible = false; scene.remove(g.outer); }
     for (const g of guardSets[i]) scene.add(g.outer);
     activeMazeIdx = i;
@@ -295,6 +323,9 @@ function activateMaze(i) {
   guards = guardSets[i];
   residents = maze.residents;
   world.setComplex(i);
+  const offset = ((day - 1) * LEVELS.length + i) * STREET_SPAN;
+  scene.position.x = offset;
+  world.moveTo(offset);
   for (const r of residents) {
     Object.assign(r, { state: 'idle', timer: resRand(r.def.every[0], r.def.every[1]), can: null, loot: null });
     r.hold(null);
@@ -330,7 +361,12 @@ function loadLevel(i) {
   });
   showStash();
   spawnGrace = ROAM.stun;
-  Object.assign(rc, { mode: 'stand', modeT: 0, hide: 0, invuln: 0, aimW: 0, splashed: false, offX: 0 });
+  Object.assign(rc, { mode: 'stand', modeT: 0, hide: 0, invuln: 0, aimW: 0, splashed: false, offX: 0,
+    blink: 2, tailA: 0, tailV: 0, lastX: STREET_ENTRY, releaseT: 0, ropePh: 0 });
+  hideKey = hideBtnDown = spottedLatch = false;
+  keys.l = keys.r = keys.u = keys.d = false;
+  endStick();
+  shake = 0;
   Object.assign(pouch, { x: REST.x, wy: REST.wy, vx: 0, vy: 0 });
   rac.outer.visible = true;
   rac.outer.position.set(ra.x, ra.h, 24);
@@ -343,15 +379,31 @@ function loadLevel(i) {
   wk.outer.visible = false;
 }
 
-function startLevel(i) {
+function startLevel(i, arriving = false) {
   loadLevel(i);
   state = 'play';
   pausedFrom = null;
   hideOverlay();
+  closeUp = null;
+  if (!arriving) {
+    cam.off = STREET_ENTRY + 70 - 672;
+    cam.zoom = cam.aspect < 1 ? .5 : cam.aspect < 1.5 ? .7 : .84;
+    cam.up = 0;
+    placeCamera(0);
+  }
+}
+
+function travelToNext() {
+  if (state !== 'won') return;
+  travelX = rac.outer.position.x;
+  state = 'travel';
+  hideKey = hideBtnDown = false;
+  endStick();
+  hideOverlay();
 }
 
 function setPaused(on) {
-  if (on && (state === 'play' || state === 'winning')) {
+  if (on && (state === 'play' || state === 'winning' || state === 'travel')) {
     pausedFrom = state;
     state = 'paused';
     aim = null;
@@ -370,7 +422,7 @@ function toWorld(e) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  return ray.ray.intersectPlane(plane, hitPt) ? { x: hitPt.x, y: hitPt.y } : null;
+  return ray.ray.intersectPlane(plane, hitPt) ? { x: hitPt.x - scene.position.x, y: hitPt.y } : null;
 }
 
 function constrainPouch(dx, dy) {
@@ -476,6 +528,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 const MOVE_KEYS = { KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r', KeyW: 'u', ArrowUp: 'u', KeyS: 'd', ArrowDown: 'd' };
 const TRAP_KEYS = new Set(['KeyE', 'KeyX', 'KeyF']);
 window.addEventListener('keydown', e => {
+  if (state === 'won' && (e.code === 'KeyD' || e.code === 'ArrowRight')) travelToNext();
   if (e.code === 'Space') { hideKey = true; e.preventDefault(); return; }
   if (MOVE_KEYS[e.code]) { keys[MOVE_KEYS[e.code]] = true; e.preventDefault(); return; }
   if (e.repeat) return;
@@ -539,18 +592,18 @@ overlay.addEventListener('click', e => {
   if (act === 'play') { day = 1; startLevel(0); }
   else if (act === 'retry') startLevel(levelIdx);
   else if (act === 'next') {
-    if (levelIdx + 1 >= LEVELS.length) day++;
-    startLevel((levelIdx + 1) % LEVELS.length);
+    travelToNext();
   }
   else if (act === 'resume') setPaused(false);
 });
 
 // ---------- overlays ----------
 function showOverlay(html) {
+  overlay.classList.remove('meal');
   overlay.innerHTML = '<div class="panel">' + html + '</div>';
   overlay.classList.add('show');
 }
-function hideOverlay() { overlay.classList.remove('show'); }
+function hideOverlay() { overlay.classList.remove('show', 'meal'); }
 function showMenu() {
   showOverlay(
     '<h1>Trash Panda Heist</h1>' +
@@ -568,9 +621,9 @@ function showWin() {
   showOverlay(
     '<h1>' + level.name + ' eaten!</h1>' +
     '<div class="stars">' + [1, 2, 3].map(n => '<span class="' + (n <= stars ? '' : 'off') + '">&#9733;</span>').join('') + '</div>' +
-    '<p>' + throws + ' throws (3 stars at ' + level.par + ' or fewer) &middot; ' + Math.round(levelTime) + ' seconds &middot; ' + hearts + ' of 3 hearts left</p>' +
-    '<p>Six hours later it is <b>' + clock(nxt.hour) + '</b>' + (last ? ' on day ' + (day + 1) + ', and the crew is faster.' : '.') + ' Time for ' + nxt.name.toLowerCase() + '.</p>' +
+    '<p>' + throws + ' throws &middot; ' + clock(nxt.hour) + (last ? ' &middot; Day ' + (day + 1) : '') + ' &middot; ' + (TOUCH ? 'Keep going along the street.' : 'Press D or right to keep going.') + '</p>' +
     '<div class="row"><button data-act="next">Run to ' + nxt.name.toLowerCase() + '</button><button class="alt" data-act="retry">Replay</button></div>');
+  overlay.classList.add('meal');
 }
 function showLose() {
   showOverlay(
@@ -659,7 +712,7 @@ function residentLand(f) {
   const e = f.extra;
   e.can.loot.push(e.lootType);
   e.can.show();
-  burst(e.can.x, e.can.floor.h + 92, 0, 5, 0xdfe3ee, 150, 6, 900, resRand);
+  burst(e.can.x, e.can.floor.h + 92, 0, 5, 0xdfe3ee, 150, 6, 900);
   sfx.thud(5);
 }
 
@@ -948,6 +1001,12 @@ function updateMaze(dt) {
   for (const l of maze.lamps) { l.light.intensity = 420 * world.night; l.bulb.visible = world.night > 0.2; }
   updateGuards(dt);
   maze.update(dt, time);
+  for (const art of mazeArts) {
+    for (const material of art.windowMats) {
+      material.color.setRGB(lerp(.72, 1.25, world.night), lerp(.66, 1.10, world.night), lerp(.56, .94, world.night));
+    }
+    art.roomMat.color.setRGB(lerp(.85, 1.35, world.night), lerp(.72, 1.12, world.night), lerp(.55, .8, world.night));
+  }
   const n = Math.min(sack.length, 10);
   sackM.visible = n > 0 && where === 'roam';
   sackM.scale.setScalar(0.55 + n * 0.11);
@@ -1008,6 +1067,7 @@ function updateWorker(dt) {
     if (!wk.lobbed && wk.timer >= 0.55) {
       wk.lobbed = true;
       const from = wk.carry.getWorldPosition(_v).clone();
+      from.x -= scene.position.x;
       fly(wk.type, { x: from.x, y: from.y, z: from.z }, { x: wk.col, y: G - columnTop(wk.col) + 40, z: 0 }, 0.75, 120, 'place');
       setCarry(null);
     }
@@ -1056,6 +1116,7 @@ function updateWorker(dt) {
     if (!wk.released && wk.reactT >= 0.36) {
       wk.released = true;
       const from = wk.grab.getWorldPosition(_v).clone();
+      from.x -= scene.position.x;
       fly(wk.grabType || 'small', { x: from.x, y: from.y, z: from.z }, ATTACK_TARGET, level.flight, 170, 'attack');
       setGrab(null);
     }
@@ -1103,7 +1164,7 @@ function poseRaccoonFace(blink, focus, alert) {
 
 function updateRaccoonFace(dt, focus = 0, alert = 0) {
   rc.blink -= dt;
-  if (rc.blink < -.12) rc.blink = rand(1.5, 4);
+  if (rc.blink < -.12) rc.blink = cosmeticRand(1.5, 4);
   // Keep the original blink cadence and close/reopen the lids over a few frames.
   const blink = 1 - smooth(clamp(Math.abs(rc.blink + .055) / .065, 0, 1));
   poseRaccoonFace(blink, focus, alert);
@@ -1116,6 +1177,31 @@ function updateRaccoon(dt) {
   rc.modeT += dt;
   world.canLid.rotation.z = damp(world.canLid.rotation.z, 0, 8, dt);
 
+  if (state === 'travel') {
+    band.setVisible(false);
+    rac.sling.group.visible = false;
+    g.visible = true;
+    g.rotation.set(0, 0, 0);
+    g.scale.setScalar(RS);
+    rig.play('run', .12, 1.15);
+    const arrival = STREET_SPAN + STREET_ENTRY;
+    travelX = Math.min(arrival, travelX + ROAM.run * dt);
+    g.position.set(travelX, 0, 24);
+    rac.root.rotation.y = angleDamp(rac.root.rotation.y, -.3, 12, dt);
+    rig.update(dt);
+    updateRaccoonFace(dt, .24, 0);
+    if (travelX >= arrival) {
+      const next = (levelIdx + 1) % LEVELS.length;
+      if (next === 0) day++;
+      cam.off -= STREET_SPAN;
+      startLevel(next, true);
+      // Match the last travel frame to the next block's local coordinates.
+      rac.outer.position.set(STREET_ENTRY, 0, 24);
+      rc.lastX = STREET_ENTRY;
+      spawnGrace = ROAM.stun;
+    }
+    return;
+  }
   if (state === 'winning' || state === 'won') {
     endT += dt;
     band.setVisible(false);
@@ -1123,12 +1209,12 @@ function updateRaccoon(dt) {
     g.visible = true;
     g.rotation.set(0, 0, 0);
     if (state === 'won') {
-      g.visible = false;
+      rig.play('prowlIdle', .2);
+      g.position.set(STREET_EXIT, 0, 24);
     } else if (endT >= 5.3) {
-      // full and happy: off to the right, toward the next meal
-      rig.play('run', 0.1, 1.2);
+      rig.play('prowlIdle', .2);
       g.scale.setScalar(RS);
-      g.position.set(lerp(1290, 1900, (endT - 5.3) / 1.3), 0, 80);
+      g.position.set(STREET_EXIT, 0, 24);
       rac.root.rotation.y = angleDamp(rac.root.rotation.y, -0.2, 12, dt);
       if (endT >= 6.6) { state = 'won'; sfx.win(); showWin(); }
     } else if (endT >= 4.7) {
@@ -1147,7 +1233,7 @@ function updateRaccoon(dt) {
       hourNow = level.hour + 6 * smooth(k);
       world.setTime(hourNow);
       if (Math.floor(hourNow) !== before) sfx.tick();
-      if (Math.floor(endT * 5) !== Math.floor((endT - dt) * 5) && k < 1) { burst(1050 + rand(-40, 40), 180, 10, 2, 0xf2c14e, 150, 7); sfx.munch(); }
+      if (Math.floor(endT * 5) !== Math.floor((endT - dt) * 5) && k < 1) { burst(1050 + cosmeticRand(-40, 40), 180, 10, 2, 0xf2c14e, 150, 7); sfx.munch(); }
     } else if (endT < 1.0) {
       rig.play('run', 0.15);
       const k = endT / 1.0;
@@ -1218,9 +1304,9 @@ function updateRaccoon(dt) {
       // hand over hand along the line
       g.updateMatrixWorld(true);
       const s = Math.sin(rc.ropePh) * 13;
-      pouchW.set(ra.x + 12 + s, ra.rope.h + ROPE_UP - ropeSag(ra.rope, ra.x + 12 + s) + 1, z);
+      pouchW.set(scene.position.x + ra.x + 12 + s, ra.rope.h + ROPE_UP - ropeSag(ra.rope, ra.x + 12 + s) + 1, z);
       ik2(J.uarmR, J.farmR, J.handR, pouchW, -1);
-      gripW.set(ra.x - 12 - s, ra.rope.h + ROPE_UP - ropeSag(ra.rope, ra.x - 12 - s) + 1, z);
+      gripW.set(scene.position.x + ra.x - 12 - s, ra.rope.h + ROPE_UP - ropeSag(ra.rope, ra.x - 12 - s) + 1, z);
       ik2(J.uarmL, J.farmL, J.handL, gripW, -1);
     }
     return;
@@ -1264,7 +1350,7 @@ function updateRaccoon(dt) {
     rac.sling.grip.getWorldPosition(gripW);
     ik2(J.uarmL, J.farmL, J.handL, gripW, -1);
     if (rc.mode !== 'hit') {
-      pouchW.set(pouch.x, pouch.wy, LAUNCH.z);
+      pouchW.set(scene.position.x + pouch.x, pouch.wy, LAUNCH.z);
       ik2(J.uarmR, J.farmR, J.handR, pouchW, -1);
     }
   }
@@ -1279,6 +1365,8 @@ function updateRaccoon(dt) {
   if (slingOn) {
     rac.sling.tipA.getWorldPosition(tipA);
     rac.sling.tipB.getWorldPosition(tipB);
+    tipA.x -= scene.position.x;
+    tipB.x -= scene.position.x;
     pouchW.set(pouch.x, pouch.wy, LAUNCH.z);
     band.update(tipA, tipB, pouchW, pullFrac());
   }
@@ -1362,6 +1450,9 @@ function setText(id, text) { if (hud[id] !== text) { hud[id] = text; $(id).textC
 function setClass(id, cls) { if (hud[id + '.c'] !== cls) { hud[id + '.c'] = cls; $(id).className = cls; } }
 
 function updateHud(n) {
+  const betweenMeals = state === 'winning' || state === 'won' || state === 'travel';
+  $('ammo').hidden = betweenMeals;
+  hideBtn.hidden = betweenMeals;
   setText('lvl', 'Day ' + day + ' · ' + clock(hourNow) + ' · ' + level.name);
   const hk = 'h' + hearts;
   if (hud.hearts !== hk) {
@@ -1382,7 +1473,8 @@ function updateHud(n) {
     else if (wk.watching && rc.hide < 0.6) { cls = 'danger'; text = 'Spotted! Hide!'; }
     else if (wk.watching) { cls = 'calm'; text = 'Stay hidden...'; }
     else if (wk.state === 'return' || wk.state === 'enter') { cls = 'safe'; text = 'Coast is clear'; }
-  } else if (state === 'winning' && endT >= 2.2) { cls = 'safe'; text = clock(hourNow); }
+  } else if (state === 'travel') { cls = 'safe'; text = 'Next stop · ' + LEVELS[(levelIdx + 1) % LEVELS.length].name; }
+  else if (state === 'winning' && endT >= 2.2) { cls = 'safe'; text = clock(hourNow); }
   setText('banner', text);
   setClass('banner', cls);
   const digging = where === 'roam' && rumCan;
@@ -1418,28 +1510,30 @@ function resize() {
 function placeCamera(dt) {
   let tx = 0, tz = aim ? 1 + 0.035 * (pullFrac()) : 1, ty = 0, rate = 2.4;
   const p = projs[projs.length - 1];
-  const roaming = where === 'roam' && (state === 'play' || state === 'paused' || state === 'lost');
+  const cameraState = state === 'paused' ? pausedFrom : state;
+  const roaming = where === 'roam' && (cameraState === 'play' || cameraState === 'lost');
   if (roaming) {
     // on foot the camera closes in and follows him through the maze
     tz = cam.aspect < 1 ? 0.5 : cam.aspect < 1.5 ? 0.7 : 0.84;
-    const half = 750 * tz;
-    tx = clamp(ra.x + ra.face * 70 - 672, -1700 + half - 672, 0);
+    tx = Math.min(ra.x + ra.face * 70 - 672, 0);
     ty = clamp(ra.h - 150, 0, 440) * 0.8;
     rate = 5;
-  } else if (state === 'winning' && endT >= 5.3) {
-    // he keeps running after the meal; let the camera chase him out instead of holding still
-    tx = clamp(rac.outer.position.x - 745, 0, 900);
-    rate = 3.2;
+  } else if (cameraState === 'travel' || cameraState === 'won' || (cameraState === 'winning' && endT >= 5.3)) {
+    tx = rac.outer.position.x - 672;
+    tz = cam.aspect < 1 ? .5 : cam.aspect < 1.5 ? .7 : .84;
+    rate = 5;
   } else if (!aim && p && (!p.hitAt || time - p.hitAt < 0.9) && p.age < 4) tx = clamp((p.body.position.x - 760) * 0.2, -30, 110);
   if (dt > 0) { cam.off = damp(cam.off, tx, rate, dt); cam.zoom = damp(cam.zoom, tz, 5, dt); cam.up = damp(cam.up, ty, 4, dt); }
   if (closeUp) {
-    camera.position.set(closeUp.x - 40, closeUp.y + closeUp.D * 0.08, closeUp.D);
-    camera.lookAt(closeUp.x, closeUp.y, 0);
+    camera.position.set(scene.position.x + closeUp.x - 40, closeUp.y + closeUp.D * 0.08, closeUp.D);
+    camera.lookAt(scene.position.x + closeUp.x, closeUp.y, 0);
+    updateStreetView();
     return;
   }
-  const D = cam.D * cam.zoom, sx = rand(-1, 1) * shake, sy = rand(-1, 1) * shake;
-  camera.position.set(600 + cam.off + sx, 250 + D * 0.1 + sy + cam.up, D);
-  camera.lookAt(745 + cam.off + sx * 0.5, 235 + sy * 0.5 + cam.up, 0);
+  const D = cam.D * cam.zoom, sx = cosmeticRand(-1, 1) * shake, sy = cosmeticRand(-1, 1) * shake;
+  camera.position.set(scene.position.x + 600 + cam.off + sx, 250 + D * 0.1 + sy + cam.up, D);
+  camera.lookAt(scene.position.x + 745 + cam.off + sx * 0.5, 235 + sy * 0.5 + cam.up, 0);
+  updateStreetView();
 }
 window.addEventListener('resize', resize);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
@@ -1503,7 +1597,7 @@ function frame(now) {
   if (n === MAX_CATCHUP) lag = 0;
   view.watch(real);
   const groomRange = GROOM_RANGE[view.quality];
-  const showGroom = camera.position.distanceToSquared(rac.outer.position) <= groomRange ** 2;
+  const showGroom = camera.position.distanceToSquared(rac.outer.getWorldPosition(tipA)) <= groomRange ** 2;
   for (const mesh of rac.groom) mesh.visible = showGroom;
   view.render(real, time);
   frames++;
@@ -1563,6 +1657,9 @@ if (TEST) {
       where, x: +ra.x.toFixed(1), h: +ra.h.toFixed(1), move: ra.mode, floor: ra.floor ? ra.floor.id : null,
       sack: sack.length, stash: stash.length, loaded: curAmmo(), inCan: !!inCan, slicks: slicks.length, trapCool: +trapCool.toFixed(2),
       cans: maze.cans.map(c => c.loot.length), day, hour: +hourNow.toFixed(2), night: +world.night.toFixed(2),
+      street: { offset: scene.position.x, raccoonX: scene.position.x + rac.outer.position.x,
+        cameraX: camera.position.x, traveling: state === 'travel',
+        blocks: mazeArts.flatMap((art, i) => art.group.parent ? [{ level: i, x: art.group.position.x }] : []) },
       guards: guards.filter(g => g.active).map(g => ({ x: +g.a.x.toFixed(1), h: +g.a.h.toFixed(1), state: g.state, move: g.a.mode })),
     }),
     setAmmo: t => { ammoOverride = t; showStash(); },
@@ -1571,6 +1668,7 @@ if (TEST) {
     fireDrag: (dx, dy) => api.fireDrag(dx, dy),
     forceWin() { for (const o of boxes.slice()) removeObj(boxes, o); },
     forceLose() { hearts = 1; hurtRaccoon(); },
+    next: travelToNext,
     // maze helpers: put the raccoon or a guard somewhere, steer without a keyboard
     warp(x, floorId) { where = 'roam'; aim = null; inCan = null; Object.assign(ra, newAgent(nav, x, floorId)); rc.invuln = 0; spawnGrace = 0; },
     move(mx, my) { botMove = mx || my ? { mx, my } : null; },
@@ -1591,7 +1689,7 @@ if (TEST) {
       for (const r of residents) { Object.assign(r, { state: 'idle', timer: 1e9 }); r.hold(null); r.setOut(false); }
     },
     worldToScreen(x, y, z = LAUNCH.z) {
-      const v = new THREE.Vector3(x, y, z).project(camera), r = canvas.getBoundingClientRect();
+      const v = new THREE.Vector3(scene.position.x + x, y, z).project(camera), r = canvas.getBoundingClientRect();
       return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
     },
     pouchScreen() { return this.worldToScreen(pouch.x, pouch.wy); },
@@ -1601,6 +1699,9 @@ if (TEST) {
     setTime(h) { hourNow = h; world.setTime(h); },
     popResidents() { for (const r of residents) if (r.state === 'idle') r.timer = 0; },
     autoplay(levelI, seedN, limit = 480) {
+      time = 0;
+      engine.timing.timestamp = 0;
+      engine.timing.lastDelta = STEP_MS;
       seedRandom(seedN);
       resSeed = (seedN * 2654435761) >>> 0;   // the neighbours' own stream too, so a seed always replays the same game
       day = 1;

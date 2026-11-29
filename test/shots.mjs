@@ -59,6 +59,8 @@ await shot('32-win-card', 'TPH.step(1.5)');
 await shot('33-dawn', 'TPH.start(1); TPH.step(1)');
 await shot('34-noon-maze', 'TPH.start(2); TPH.guardsOff(); TPH.warp(-520, "B"); TPH.step(1.2)');
 await shot('35-dusk', 'TPH.start(3); TPH.step(1)');
+await shot('36-street-crossing', 'TPH.start(0); TPH.forceWin(); TPH.step(9); TPH.next(); TPH.step(1.1)');
+await shot('37-street-arrival', 'TPH.step(1.4)');
 const phone = await browser.newPage({
   viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1,
 });

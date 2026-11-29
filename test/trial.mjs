@@ -66,6 +66,9 @@ async function finishMeal(page) {
     T.run(true);
   });
 }
+async function finishStreetRun(page) {
+  await page.evaluate(() => window.TPH.step(2.5));
+}
 async function until(page, fn, arg, ms = 8000, what = 'condition') {
   try { await page.waitForFunction(fn, arg, { timeout: ms * SLOW, polling: 50 }); }
   catch (e) { throw new Error(`timed out waiting for ${what}; state ${JSON.stringify(await info(page))}`); }
@@ -252,6 +255,7 @@ log('\nDesktop controls (1280x720, mouse + keyboard)');
     await finishMeal(page);
     await page.waitForSelector('button[data-act=next]', { timeout: 25000 });
     await page.click('button[data-act=next]');
+    await finishStreetRun(page);
     await until(page, () => window.TPH.info().level === 1 && window.TPH.info().state === 'play', null, 3000, 'level 2');
   });
   await check('win screen: Replay button and Enter key', async () => {
@@ -262,6 +266,7 @@ log('\nDesktop controls (1280x720, mouse + keyboard)');
     await finishMeal(page);
     await page.waitForSelector('button[data-act=next]', { timeout: 25000 });
     await page.keyboard.press('Enter');
+    await finishStreetRun(page);
     await until(page, () => window.TPH.info().level === 2 && window.TPH.info().state === 'play', null, 3000, 'Enter advanced');
   });
   await check('lose screen: Try again button', async () => {
@@ -436,6 +441,7 @@ log('\nDesktop controls (1280x720, mouse + keyboard)');
     await page.waitForSelector('button[data-act=next]', { timeout: 60000 });
     assert((await page.textContent('#overlay')).includes('6:00 AM'), 'win card does not show the new time');
     await page.click('button[data-act=next]');
+    await finishStreetRun(page);
     await until(page, () => window.TPH.info().level === 1 && window.TPH.info().state === 'play', null, 3000, 'breakfast');
     const b = await info(page);
     assert(b.hour === 6 && b.night < 0.5, 'breakfast is not at dawn: ' + JSON.stringify([b.hour, b.night]));
@@ -446,7 +452,61 @@ log('\nDesktop controls (1280x720, mouse + keyboard)');
     await finishMeal(page);
     await page.waitForSelector('button[data-act=next]', { timeout: 25000 });
     await page.click('button[data-act=next]');
+    await finishStreetRun(page);
     await until(page, () => { const i = window.TPH.info(); return i.level === 0 && i.day === 2 && i.hour === 0 && i.state === 'play'; }, null, 3000, 'day 2');
+  });
+  await check('street: all four meals connect with continuous rightward movement', async () => {
+    for (let level = 0; level < 4; level++) {
+      await page.evaluate(level => {
+        const T = window.TPH;
+        T.run(false); T.start(level); T.forceWin(); T.step(9);
+      }, level);
+      const before = await info(page);
+      await page.keyboard.press('KeyD');
+      const samples = await page.evaluate(() => {
+        const values = [];
+        for (let i = 0; i < 150; i++) { TPH.step(1 / 60); values.push(TPH.info()); }
+        return values;
+      });
+      const after = samples[samples.length - 1];
+      assert(after.level === (level + 1) % 4 && after.state === 'play', 'did not reach the next building');
+      assert(after.street.offset === before.street.offset + 3500, 'street offset did not advance');
+      assert(after.x === -1520 && after.where === 'roam' && after.stash === 0, 'arrival changed the empty-handed start');
+      assert(after.day === before.day + (level === 3 ? 1 : 0), 'incorrect day rollover');
+      assert(samples.some(s => s.street.traveling && s.street.blocks.some(b => b.level === (level + 1) % 4)), 'next building was not visible during travel');
+      let previous = before.street;
+      for (const { street } of samples) {
+        const dx = street.raccoonX - previous.raccoonX;
+        assert(dx >= -.01 && dx <= 5.01, 'raccoon teleported at the block boundary');
+        assert(Math.abs(street.cameraX - previous.cameraX) < 80, 'camera cut at the block boundary');
+        previous = street;
+      }
+    }
+    await page.evaluate(() => TPH.run(true));
+  });
+  await check('street: pause and resume during the run to the next building', async () => {
+    await finishMeal(page);
+    await page.click('button[data-act=next]');
+    await page.evaluate(() => { TPH.run(false); TPH.step(.5); });
+    await page.keyboard.press('KeyP');
+    const before = await info(page);
+    await page.evaluate(() => TPH.step(.5));
+    const after = await info(page);
+    assert(before.state === 'paused' && before.street.raccoonX === after.street.raccoonX, 'travel did not pause');
+    await page.keyboard.press('KeyP');
+    await finishStreetRun(page);
+    assert((await info(page)).state === 'play', 'travel did not resume');
+    await page.evaluate(() => TPH.run(true));
+  });
+  await check('street: mouse aiming still works after changing blocks', async () => {
+    await ready(page);
+    const before = await info(page);
+    const p = await page.evaluate(() => TPH.pouchScreen());
+    await page.mouse.move(p.x, p.y); await page.mouse.down();
+    for (let i = 1; i <= 12; i++) await page.mouse.move(p.x - i * 8, p.y + i * 3);
+    await page.mouse.up();
+    await until(page, () => TPH.info().throws > 0, null, 3000, 'throw on the next block');
+    assert((await info(page)).throws === before.throws + 1, 'wrong throw count');
   });
   await check('rule: window blur releases a held hide', async () => {
     await page.evaluate(() => window.TPH.start(0));
@@ -524,13 +584,17 @@ for (const ph of PHONES) {
   await check('touch: tap splits fish bones mid-flight', async () => {
     await page.evaluate(() => { window.TPH.start(0); window.TPH.setAmmo('fish'); });
     await ready(page);
-    const p = await page.evaluate(() => window.TPH.pouchScreen());
-    const k = ph.viewport.width / 1280;
-    await touchDrag(cdp, p, -140 * k, 90 * k);
-    await page.waitForTimeout(100);
-    await page.touchscreen.tap(ph.viewport.width * 0.7, ph.viewport.height * 0.3);
-    await until(page, () => window.TPH.info().projs >= 3, null, 1500, 'split');
-    await page.evaluate(() => window.TPH.setAmmo(null));
+    // Keep the projectile airborne while slow software rendering delivers the tap.
+    await page.evaluate(() => window.TPH.run(false));
+    try {
+      const p = await page.evaluate(() => window.TPH.pouchScreen());
+      const k = ph.viewport.width / 1280;
+      await touchDrag(cdp, p, -140 * k, 90 * k);
+      await page.touchscreen.tap(ph.viewport.width * 0.7, ph.viewport.height * 0.3);
+      await until(page, () => window.TPH.info().projs >= 3, null, 1500, 'split');
+    } finally {
+      await page.evaluate(() => { window.TPH.setAmmo(null); window.TPH.run(true); });
+    }
   });
 
   await check('touch: RAID button, then drag anywhere to run', async () => {
@@ -647,6 +711,7 @@ for (const ph of PHONES) {
     await page.waitForSelector('button[data-act=next]', { timeout: 25000 });
     let c = await center(page, 'button[data-act=next]');
     await page.touchscreen.tap(c.x, c.y);
+    await finishStreetRun(page);
     await until(page, () => window.TPH.info().level === 1 && window.TPH.info().state === 'play', null, 3000, 'next level');
     await page.evaluate(() => window.TPH.forceLose());
     await page.waitForSelector('button[data-act=retry]', { timeout: 60000 });

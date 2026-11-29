@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { M, RB, SP, CY, CA, CO, ell, put, toon, glowMat, RoundedBoxGeometry } from './gfx.js';
 import { joint, Rig, clip } from './rig.js';
-import { rand, rng, lerp } from './util.js';
+import { cosmeticRand, cosmeticRng, lerp } from './util.js';
 import { SPEC } from './config.js';
 import { artMesh, replaceJointArt, skinRaccoon } from './art.js';
 
@@ -29,7 +29,6 @@ const R_PROWL = {
   '@hips': [-2, -5, 0], hips: [0, 0, 0], spine: [0, 0, -10], chest: [0, 0, -8], neck: [0, 0, 6], head: [0, 0, 9],
   earL: [-16, 0, 0], earR: [16, 0, 0],
   uarmR: [0, 0, 25], farmR: [0, 0, 35], uarmL: [0, 0, 45], farmL: [0, 0, 35],
-  thighR: [0, 0, 28], shinR: [0, 0, -54], footR: [0, 0, 26], thighL: [0, 0, 22], shinL: [0, 0, -49], footL: [0, 0, 27],
   tail0: [0, 0, 22], tail1: [0, 0, -8], tail2: [0, 0, -12], tail3: [0, 0, -12], tail4: [0, 0, -8],
 };
 export const R_WINDUP = {
@@ -45,20 +44,49 @@ const R_DUCK = P(R_STAND, {
   uarmR: [0, 0, 60], farmR: [0, 0, 115], uarmL: [0, 0, 55], farmL: [0, 0, 115], tail0: [0, 0, 75], tail1: [0, 0, 25], tail2: [0, 0, 10],
 });
 
+// Solve the authored ankle targets in the rig's local side plane. Keep the sole
+// flat through support, then articulate the foot independently during recovery.
+function placeFoot(pose, rig, side, x, y, pitch = 0) {
+  const thigh = rig.rest['thigh' + side];
+  const upper = -rig.rest['shin' + side].y, lower = -rig.rest['foot' + side].y;
+  const dx = x - thigh.x, dy = y - rig.rest.hips.y - pose['@hips'][1] - thigh.y;
+  const reach = Math.min(Math.hypot(dx, dy), upper + lower - 0.01);
+  const degrees = 180 / Math.PI;
+  const hip = (Math.atan2(dx, -dy) + Math.acos((upper * upper + reach * reach - lower * lower) / (2 * upper * reach))) * degrees;
+  const knee = (Math.acos((upper * upper + lower * lower - reach * reach) / (2 * upper * lower)) - Math.PI) * degrees;
+  pose['thigh' + side] = [0, 0, hip];
+  pose['shin' + side] = [0, 0, knee];
+  pose['foot' + side] = [0, 0, pitch - hip - knee];
+}
+
+function gaitFeet(pose, rig, phase, stance, stride, floor, lift) {
+  for (const [side, offset] of [['R', 0], ['L', 0.5]]) {
+    const step = (phase + offset) % 1;
+    const swing = Math.max(0, (step - stance) / (1 - stance));
+    const arc = Math.sin(Math.PI * swing);
+    const travel = step < stance ? 1 - step / stance : swing * swing * (3 - 2 * swing);
+    const pitch = -18 * Math.sin(2 * Math.PI * swing);
+    placeFoot(pose, rig, side, (travel - 0.5) * stride, floor + lift * arc, pitch);
+  }
+}
+
+const GAIT_SAMPLES = 40;
+
 function runClip(name, rig, scared) {
-  const S = R_STAND, legs = [[45, -25, 10], [20, -62, 0], [-28, -40, -20], [-42, -92, -10]], keys = [], dur = 0.42;
-  for (let i = 0; i <= 4; i++) {
-    const r = legs[i % 4], l = legs[(i + 2) % 4], c = Math.cos((i / 4) * Math.PI * 2);
-    const p = P(S, {
-      spine: [0, 0, -16], chest: [0, 0, -10], neck: [0, 0, 8], head: [0, 0, scared ? -6 : 12], '@hips': [0, i % 2 ? 6 : -2, 0],
-      thighR: [0, 0, r[0]], shinR: [0, 0, r[1]], footR: [0, 0, r[2]], thighL: [0, 0, l[0]], shinL: [0, 0, l[1]], footL: [0, 0, l[2]],
-      tail0: [0, -16 - c * 5, 46], tail1: [0, -6, 8], tail2: [0, 0, 10],
+  const keys = [], dur = scared ? 0.3 : 0.42;
+  for (let i = 0; i <= GAIT_SAMPLES; i++) {
+    const phase = i / GAIT_SAMPLES, angle = phase * Math.PI * 2, c = Math.cos(angle);
+    const p = P(R_STAND, {
+      '@hips': [0, -7 - Math.cos(angle * 2 - 0.45) * 2.2, 0],
+      spine: [0, c * 4, -16], chest: [0, -c * 7, -10], neck: [0, 0, 8], head: [0, c * 2, scared ? -6 : 12],
+      tail0: [0, -16 - c * 5, 42 + Math.sin(angle * 2) * 5], tail1: [0, -6, 8 + Math.sin(angle * 2 - 0.7) * 6], tail2: [0, 0, 10],
     });
+    gaitFeet(p, rig, phase, 0.425, scared ? 46 : 42, 1.15, scared ? 18 : 14);
     if (scared) Object.assign(p, { uarmR: [0, 0, 170 + c * 15], farmR: [0, 0, 30], uarmL: [0, 0, 160 - c * 15], farmL: [0, 0, 30], earL: [-16, 0, 40], earR: [16, 0, 40] });
     else Object.assign(p, { uarmR: [0, 0, -c * 50], farmR: [0, 0, 80], uarmL: [0, 0, c * 50], farmL: [0, 0, 80] });
-    keys.push([(dur * i) / 4, p, 'lin']);
+    keys.push([dur * phase, p, 'lin']);
   }
-  return clip(name, keys, rig);
+  return clip(name, keys, rig, GAIT_SAMPLES / dur);
 }
 
 function raccoonClips(rig) {
@@ -68,11 +96,18 @@ function raccoonClips(rig) {
     [1.3, P(S, { '@hips': [0, -2.2, 0], chest: [0, 0, -7], neck: [0, 0, 1], head: [0, 5, 8], earR: [16, 0, -14], tail0: [0, 0, 28], tail1: [0, 0, -2], tail2: [0, 0, -6], '^chest': [1, 1.03, 1.04] })],
     [2.6, S],
   ], rig));
-  rig.add(clip('prowlIdle', [
+  const prowlKeys = [
     [0, R_PROWL],
-    [1.3, P(R_PROWL, { '@hips': [-2, -6.2, 0], chest: [0, 0, -10], head: [0, 5, 11], earR: [16, 0, -14], tail0: [0, 0, 28], tail1: [0, 0, -2], tail2: [0, 0, -6], '^chest': [1, 1.03, 1.04] })],
+    [0.75, P(R_PROWL, { neck: [0, -3, 6], head: [0, -7, 10], earL: [-16, 0, -12], tail0: [0, 3, 25] })],
+    [1.5, P(R_PROWL, { '@hips': [-2, -6, 0], chest: [0, 2, -10], head: [0, 8, 11], earR: [16, 0, -14], tail0: [0, -2, 28], tail1: [0, 0, -2], tail2: [0, 0, -6], '^chest': [1, 1.03, 1.04] })],
     [2.6, R_PROWL],
-  ], rig));
+  ].map(([time, base]) => {
+    const pose = { ...base };
+    placeFoot(pose, rig, 'R', 3, 1.15);
+    placeFoot(pose, rig, 'L', 1, 1.15);
+    return [time, pose];
+  });
+  rig.add(clip('prowlIdle', prowlKeys, rig));
   rig.add(clip('release', [
     [0, W],
     [0.07, P(S, {
@@ -299,33 +334,33 @@ const W_STAND = {
 };
 const W_CARRY = { uarmR: [-22, 0, 172], farmR: [0, 0, 22], uarmL: [22, 0, 172], farmL: [0, 0, 22] };
 
-function walkClip(name, rig, { dur = 0.9, stride = 24, bounce = 3.5, arm = 24, lean = -6, carry = false } = {}) {
-  const legs = [[1, -4, 8], [0.6, -16, 0], [0, -8, -2], [-0.5, -6, -10], [-0.8, -18, -24], [-0.3, -50, -14], [0.4, -62, 0], [0.9, -22, 6]];
-  const bob = [-0.5, -1, 0.6, 1, -0.5, -1, 0.6, 1];
+function walkClip(name, rig, { dur = 0.9, stride = 59, stance = 0.575, lift = 21, drop = 6, bounce = 2, arm = 24, lean = -6, carry = false } = {}) {
   const keys = [];
-  for (let i = 0; i <= 8; i++) {
-    const r = legs[i % 8], l = legs[(i + 4) % 8], ph = i / 8, c = Math.cos(ph * Math.PI * 2);
+  for (let i = 0; i <= GAIT_SAMPLES; i++) {
+    const phase = i / GAIT_SAMPLES, angle = phase * Math.PI * 2, c = Math.cos(angle);
     const p = P(W_STAND, {
       spine: [0, 0, lean], chest: [0, c * 6, lean * 0.5], head: [0, -c * 4, -lean * 0.8],
-      thighR: [0, 0, r[0] * stride], shinR: [0, 0, r[1]], footR: [0, 0, r[2]],
-      thighL: [0, 0, l[0] * stride], shinL: [0, 0, l[1]], footL: [0, 0, l[2]],
-      '@hips': [0, bob[i % 8] * bounce, 0],
+      '@hips': [0, -drop - Math.cos(angle * 2 - 0.45) * bounce, 0],
     });
+    // The authored boot sole is one unit below the ankle.
+    gaitFeet(p, rig, phase, stance, stride, 1, lift);
     if (carry) Object.assign(p, W_CARRY);
     else Object.assign(p, { uarmR: [-12, 0, -c * arm], farmR: [0, 0, 16 + Math.max(0, -c) * 18], uarmL: [12, 0, c * arm], farmL: [0, 0, 16 + Math.max(0, c) * 18] });
-    keys.push([dur * ph, p, 'lin']);
+    keys.push([dur * phase, p, 'lin']);
   }
-  return clip(name, keys, rig);
+  return clip(name, keys, rig, GAIT_SAMPLES / dur);
 }
 
 function workerClips(rig) {
   const S = W_STAND;
-  rig.add(walkClip('walk', rig));
-  rig.add(walkClip('carryWalk', rig, { stride: 20, bounce: 2.5, lean: -3, carry: true }));
+  rig.add(walkClip('walk', rig), true, true);
+  rig.add(walkClip('carryWalk', rig, { stride: 49, lift: 16, drop: 5, bounce: 1.4, lean: -3, carry: true }), true, true);
   rig.add(clip('carryIdle', [[0, P(S, W_CARRY)], [1, P(S, { ...W_CARRY, '@hips': [0, -2, 0], spine: [0, 0, 1] })], [2, P(S, W_CARRY)]], rig));
   rig.add(clip('idle', [
     [0, S],
-    [1.0, P(S, { head: [0, 24, 4], neck: [0, 10, 0], '@hips': [2, 0, 0], hips: [0, 0, 2] })],
+    [0.28, P(S, { head: [0, 18, 4], neck: [0, 5, 0] }), 'out'],
+    [0.8, P(S, { head: [0, 18, 4], neck: [0, 7, 0], chest: [0, 6, -1] })],
+    [1.32, P(S, { head: [0, -23, 4], neck: [0, -8, 0], chest: [0, 1, -1] }), 'io'],
     [2.0, P(S, { uarmR: [-10, 0, 150], farmR: [0, 0, 120], head: [0, -10, -6], chest: [0, 0, 4] })],
     [2.8, P(S, { uarmR: [-10, 0, 152], farmR: [0, 0, 132], head: [0, -14, -8], chest: [0, 0, 4] })],
     [3.4, P(S, { head: [0, -18, 2] })],
@@ -344,7 +379,7 @@ function workerClips(rig) {
     }), 'out'],
     [0.95, P(S, { uarmR: [-12, 0, 30], farmR: [0, 0, 20], uarmL: [12, 0, 28], farmL: [0, 0, 20] }), 'io'],
   ], rig), false);
-  rig.add(walkClip('run', rig, { dur: 0.52, stride: 36, bounce: 6, arm: 46, lean: -14 }));
+  rig.add(walkClip('run', rig, { dur: 0.52, stride: 59, stance: 0.425, lift: 32, drop: 8, bounce: 3.5, arm: 46, lean: -14 }), true, true);
   const climb = k => P(S, {
     spine: [0, 0, 2], head: [0, 0, -14],
     uarmR: [-8, 0, k ? 165 : 118], farmR: [0, 0, k ? 16 : 70], uarmL: [8, 0, k ? 118 : 165], farmL: [0, 0, k ? 70 : 16],
@@ -505,14 +540,14 @@ export function boxMesh(type) {
     inner.add(put(brace, 0, 0, s.d / 2 + 0.6));
   } else if (type !== 'crate') {
     if (!authored) inner.add(RB(s.w * 0.2, s.h + 1.4, s.d + 1.4, 0xead6a6, 0, 1));
-    if (rng() < 0.55) {
-      const label = ['FRAGILE', 'UP', 'MEGA', 'PRODUCE'][Math.floor(rng() * 4)];
+    if (cosmeticRng() < 0.55) {
+      const label = ['FRAGILE', 'UP', 'MEGA', 'PRODUCE'][Math.floor(cosmeticRng() * 4)];
       const st = new THREE.Mesh(new THREE.PlaneGeometry(s.w * 0.42, s.h * 0.22), sticker(label));
       inner.add(put(st, s.w * 0.22, -s.h * 0.18, s.d / 2 + 0.8));
     }
   }
-  inner.rotation.y = rand(-0.12, 0.12);
-  inner.position.z = rand(-8, 8);
+  inner.rotation.y = cosmeticRand(-0.12, 0.12);
+  inner.position.z = cosmeticRand(-8, 8);
   g.add(inner);
   return { g, skin };
 }
