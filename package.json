@@ -5,8 +5,9 @@
   "scripts": {
     "serve": "node test/serve.mjs",
     "test": "node test/trial.mjs",
-    "build": "node test/check.mjs && node test/trial.mjs && node test/autoplay.mjs",
+    "build": "node test/check.mjs && node test/progress.mjs && node test/trial.mjs && node test/autoplay.mjs && node test/bakery.mjs",
     "test:replay": "node test/autoplay.mjs",
+    "test:bakery": "node test/progress.mjs && node test/bakery.mjs",
     "test:webkit": "node test/webkit.mjs"
   },
   "devDependencies": {

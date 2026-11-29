@@ -136,7 +136,7 @@ function tenementWall(group, W, S, facade, nav, style) {
   W.windows = [];
   const authoredFrame = style > 0 && artMesh(['', 'window-bakery', 'window-market', 'window-grill'][style]);
   const windowFrames = (facade && style === 0) || authoredFrame ? new THREE.Group() : group;
-  const rows = [...new Set(nav.floors.map(floor => floor.h + 150))].sort((a, b) => a - b);
+  const rows = [...new Set(nav.floors.filter(floor => !floor.roof).map(floor => floor.h + 150))].sort((a, b) => a - b);
   let n = 0;
   for (const y of rows) for (let x = -1560; x <= -240; x += S.step) {
     if (Math.abs(x + 168) < 40) continue;
@@ -341,6 +341,16 @@ export function buildMaze(scene, nav, mazeCfg, style = 0) {
   const tints = { A: 0xd0d6ee, B: 0xe8d6c4, C: 0xd0d6ee, D: 0xe8d6c4 };
   for (const f of nav.floors) {
     if (f.id === 'g') continue;
+    if (f.roof) {
+      const width = f.x1 - f.x0, mid = (f.x0 + f.x1) / 2;
+      group.add(put(RB(width + 10, 18, 132, 0x475154, 2, 3), mid, f.h - 9, -8));
+      group.add(put(RB(width + 16, 10, 10, 0xd6c7a6, 1, 2), mid, f.h - 2, 56));
+      group.add(put(RB(width, 36, 14, 0x9b604b, 2, 3), mid, f.h + 14, -65));
+      for (const x of [f.x0 + 3, f.x1 - 3]) {
+        group.add(put(RB(7, ROPE_UP + 16, 7, IRON2, 1.8, 2), x, f.h + (ROPE_UP + 16) / 2, 40));
+      }
+      continue;
+    }
     if (!fireEscapeArt(group, f)) fireEscape(group, f, tints[f.id] || 0xffffff);
     else {
       for (const x of [f.x0 + 3, f.x1 - 3]) {
