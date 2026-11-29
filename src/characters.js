@@ -166,6 +166,22 @@ function raccoonClips(rig) {
     tail0: [0, 0, 70 + k * 16], tail1: [0, 0, 14], tail2: [0, 0, 8],
   });
   rig.add(clip('rummage', [[0, digPose(-1), 'lin'], [0.14, digPose(1), 'io'], [0.28, digPose(-1), 'io']], rig));
+  rig.add(clip('sniff', [
+    [0, P(R_PROWL, { spine: [0, 0, -16], head: [0, -8, 15], earL: [-16, 0, -12], earR: [16, 0, -12] })],
+    [.14, P(R_PROWL, { spine: [0, 0, -20], neck: [0, 0, -10], head: [0, 5, 20], '^chest': [1.02, 1.04, 1.02] })],
+    [.28, R_PROWL],
+  ], rig));
+  rig.add(clip('treasure', [
+    [0, P(R_PROWL, { head: [0, 0, 14], uarmR: [0, 0, 65], farmR: [0, 0, 55], uarmL: [0, 0, 40], farmL: [0, 0, 65] })],
+    [.3, P(R_PROWL, { chest: [0, -8, 6], head: [0, 0, -14], uarmR: [0, 0, 100], farmR: [0, 0, 75], uarmL: [0, 0, 80], farmL: [0, 0, 85], earL: [-16, 0, -18], earR: [16, 0, -18] })],
+    [.65, R_PROWL],
+  ], rig), false);
+  rig.add(clip('pushCart', [
+    [0, R_PROWL],
+    [.14, P(R_PROWL, { '@hips': [-8, -5, 0], spine: [0, 0, -22], chest: [0, 0, -10], uarmR: [0, 0, 58], farmR: [0, 0, 60], uarmL: [0, 0, 58], farmL: [0, 0, 60] })],
+    [.35, P(R_PROWL, { '@hips': [5, -2, 0], spine: [0, 0, -16], chest: [0, 0, -6], uarmR: [0, 0, 78], farmR: [0, 0, 14], uarmL: [0, 0, 78], farmL: [0, 0, 14] })],
+    [.6, R_PROWL],
+  ], rig), false);
   rig.add(clip('fall', [
     [0, P(S, { uarmR: [0, 0, 150], farmR: [0, 0, 30], uarmL: [0, 0, 160], farmL: [0, 0, 30], thighR: [0, 0, 40], shinR: [0, 0, -70], thighL: [0, 0, -20], shinL: [0, 0, -50], tail0: [0, 0, -20], head: [0, 0, -8] })],
     [0.2, P(S, { uarmR: [0, 0, 162], farmR: [0, 0, 20], uarmL: [0, 0, 148], farmL: [0, 0, 40], thighR: [0, 0, -16], shinR: [0, 0, -52], thighL: [0, 0, 42], shinL: [0, 0, -72], tail0: [0, 0, -34], head: [0, 0, -4] }), 'io'],

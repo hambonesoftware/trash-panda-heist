@@ -30,6 +30,7 @@
     --sal: env(safe-area-inset-left, 0px);
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body {
     margin: 0; height: 100%; background: var(--bg); color: var(--paper);
     overflow: hidden; overscroll-behavior: none; touch-action: none;
@@ -116,6 +117,30 @@
     width: clamp(58px, 7vw, 84px); height: clamp(58px, 7vw, 84px); font-size: clamp(13px, 1.6vw, 19px);
   }
   #trapBtn.cool { opacity: 0.45; }
+  #homeBtn { position: absolute; top: calc(66px + var(--sat)); right: calc(10px + var(--sar)); width: 44px; height: 44px; }
+  #heistHud {
+    position: absolute; left: calc(10px + var(--sal)); top: calc(130px + var(--sat));
+    max-width: min(285px, 72vw); padding: 9px 12px; border: 1px solid #c6a057; border-radius: 12px;
+    background: rgba(16, 43, 46, .92); color: #fff0d3; pointer-events: none;
+    font-size: 14px; line-height: 1.4;
+  }
+  #heistHud strong { display: block; color: #ffd186; font-family: var(--display); font-weight: 400; letter-spacing: .7px; font-size: 18px; }
+  #heistSteps { color: #e5c598; margin-top: 3px; font-size: 13px; }
+  #interactBtn {
+    position: absolute; bottom: calc(28px + var(--sab)); left: calc(14px + var(--sal));
+    min-width: 136px; min-height: 52px; padding: 10px 16px; border: 3px solid var(--ink); border-radius: 13px;
+    box-shadow: 4px 4px 0 var(--ink); color: #173435; background: #ffd186; cursor: pointer;
+    font: 400 18px var(--display); letter-spacing: .5px; touch-action: manipulation;
+  }
+  #interactBtn small { display: block; font: 600 12px system-ui; margin-top: 3px; }
+  #treasureToast {
+    position: absolute; left: 50%; bottom: calc(100px + var(--sab)); transform: translateX(-50%);
+    max-width: 85vw; width: max-content; padding: 12px 18px; border: 2px solid #d9b45f;
+    border-radius: 12px; color: #fff0c6; background: #173c3d; font-weight: 700; font-size: 16px;
+    text-align: center; pointer-events: none;
+  }
+  @media (pointer: coarse) { #interactBtn .kb { display: none; } }
+  @media (max-height: 480px) { #heistHud { top: calc(112px + var(--sat)); max-width: 250px; padding: 7px 10px; } }
   #stick {
     position: absolute; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%; display: none; pointer-events: none;
     background: rgba(244, 236, 223, 0.14); border: 3px solid rgba(13, 10, 24, 0.7);
@@ -216,6 +241,12 @@
       <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
     </button>
   </div>
+  <button class="icon" id="homeBtn" aria-label="Visit rooftop hideout" title="Rooftop hideout (H)">
+    <svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v11h14V10M10 21v-7h4v7"/></svg>
+  </button>
+  <div id="heistHud" hidden><strong>THE GOLDEN CROISSANT</strong><div id="heistGoal"></div><div id="heistSteps"></div></div>
+  <button id="interactBtn" hidden><span id="interactLabel">INTERACT</span><small class="kb">Q</small></button>
+  <div id="treasureToast" role="status" hidden></div>
   <button id="hideBtn" aria-label="Hold to hide">HIDE<small class="kb">hold / space</small><small class="touch">hold</small></button>
   <button id="raidBtn" class="pad" aria-label="Leave the slingshot and raid the trash cans" hidden>RAID<small class="kb">or A</small></button>
   <button id="trapBtn" class="pad" aria-label="Rip a trash bag open to trip a guard" hidden>TRAP<small class="kb">E</small></button>

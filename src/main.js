@@ -5,7 +5,7 @@ import { buildRaccoon, buildWorker, buildBand, boxMesh, ammoMesh } from './chara
 import { buildNav, newAgent, stepAgent, route, standingSpot, ropeSag } from './maze.js';
 import { buildMaze, slickMesh, sackMesh } from './mazeart.js';
 import { ik2 } from './rig.js';
-import { initAudio, sfx, toggleMute, isMuted } from './audio.js';
+import { initAudio, sfx, toggleMute, isMuted, updateAudio } from './audio.js';
 import { rand, cosmeticRand, lerp, clamp, damp, smooth, angleDamp, seedRandom } from './util.js';
 import {
   G, STEP, STEP_MS, GRAV, AIR, RS, CAN_X, RAC_X, ZONE, DUMP_TOP, DOOR_X, DOCK_Y, DOCK_Z, STAND_X,
@@ -14,6 +14,10 @@ import {
 } from './config.js';
 import { makeBot } from './bot.js';
 import { artReady, loadArt } from './art.js';
+import { loadBakeryArt, buildBakeryProps } from './bakeryart.js';
+import { createBakeryHeist } from './heist.js';
+import { loadProgress, getProgress, unlockTreasure, recordBakeryRun } from './progress.js';
+import { createHideoutUI } from './hideout.js';
 
 const { Engine, Bodies, Body, Events, Composite, Query } = window.Matter;
 const $ = id => document.getElementById(id);
@@ -27,12 +31,23 @@ const view = createView(canvas);
 const { scene: renderScene, camera } = view;
 const scene = new THREE.Group();
 scene.name = 'Active gameplay';
-await loadArt();
+await Promise.all([loadArt(), loadBakeryArt()]);
+loadProgress();
 const world = buildWorld(renderScene, view);
 renderScene.add(scene);
 // Gameplay stays in local coordinates. Neighboring blocks are already positioned
 // along the street so crossing to the next meal does not replace the background.
 const navs = MAZES.map(m => buildNav(m));
+const bakeryProps = buildBakeryProps();
+const heist = bakeryProps ? createBakeryHeist(scene, navs[1], bakeryProps, {
+  sound: name => sfx[name]?.(), burst, noise: makeNoise,
+}) : null;
+const den = bakeryProps?.hideout || new THREE.Group();
+den.name = 'Rooftop hideout';
+den.visible = false;
+scene.add(den);
+const denTrophy = bakeryProps?.croissant.clone();
+if (denTrophy) { denTrophy.position.set(61, 55, -26); denTrophy.scale.setScalar(1.4); den.add(denTrophy); }
 const mazeArts = navs.map((nv, i) => buildMaze(renderScene, nv, MAZES[i], i));
 mazeArts.forEach(m => m.group.removeFromParent());
 let activeMazeIdx = 0;
@@ -118,12 +133,60 @@ const pouch = { x: REST.x, wy: REST.wy, vx: 0, vy: 0 };
 const cam = { D: 3000, off: 0, zoom: 1, up: 0, aspect: 1.78 };
 let closeUp = null;
 let travelX = STREET_EXIT;
+let hideoutFrom = null, denSnapshot = null, rewardToast = '', rewardTime = 0;
+const hideoutUI = createHideoutUI({ wrap, onClose: closeHideout, onReplay: () => {
+  closeHideout(); day = 1; startLevel(1);
+}, onMute: toggleSound });
+
+function openHideout() {
+  if (state === 'hideout' || !bakeryProps) return;
+  initAudio();
+  hideoutFrom = state;
+  denSnapshot = { position: rac.outer.position.clone(), quaternion: rac.outer.quaternion.clone(),
+    scale: rac.outer.scale.clone(), visible: rac.outer.visible, root: rac.root.quaternion.clone(),
+    sling: rac.sling.group.visible };
+  state = 'hideout'; aim = null;
+  hideKey = hideBtnDown = false;
+  keys.l = keys.r = keys.u = keys.d = false; endStick();
+  den.position.set(-1000, 935, 70); den.visible = true;
+  if (denTrophy) denTrophy.visible = getProgress().treasures.includes('golden-croissant');
+  band.setVisible(false); rac.sling.group.visible = false;
+  rac.outer.visible = true; rac.outer.position.set(-1090, 945, 110); rac.outer.rotation.set(0, 0, 0);
+  rac.outer.scale.setScalar(RS); rac.root.rotation.y = -.7;
+  $('hud').hidden = $('topBtns').hidden = hideBtn.hidden = raidBtn.hidden = trapBtn.hidden = true;
+  $('homeBtn').hidden = true; $('heistHud').hidden = true; $('interactBtn').hidden = true;
+  $('treasureToast').hidden = true;
+  overlay.style.visibility = 'hidden';
+  hideoutUI.open(getProgress()); placeCamera(0);
+}
+function closeHideout() {
+  if (state !== 'hideout') return;
+  hideoutUI.close(); den.visible = false;
+  state = hideoutFrom || 'menu'; hideoutFrom = null;
+  if (denSnapshot) {
+    rac.outer.position.copy(denSnapshot.position); rac.outer.quaternion.copy(denSnapshot.quaternion);
+    rac.outer.scale.copy(denSnapshot.scale); rac.outer.visible = denSnapshot.visible;
+    rac.root.quaternion.copy(denSnapshot.root); rac.sling.group.visible = denSnapshot.sling;
+    denSnapshot = null;
+  }
+  $('hud').hidden = $('topBtns').hidden = $('homeBtn').hidden = false;
+  overlay.style.visibility = '';
+  keys.l = keys.r = keys.u = keys.d = false; endStick();
+  updateHud(blockers()); placeCamera(0);
+}
+function interact() {
+  if (state !== 'play' || where !== 'roam' || inCan || rc.mode === 'hit') return false;
+  const used = heist?.action(ra) || false;
+  if (used) { rumCan = null; rumT = 0; endStick(); }
+  return used;
+}
 
 function updateStreetView() {
   const slot = (day - 1) * LEVELS.length + activeMazeIdx;
   const halfView = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.z * camera.aspect;
   for (const block of world.neighbors) block.removeFromParent();
   for (const art of mazeArts) art.group.removeFromParent();
+  heist?.group.removeFromParent();
   for (const neighbor of [-1, 0, 1]) {
     if (slot + neighbor < 0) continue;
     const index = (activeMazeIdx + neighbor + LEVELS.length) % LEVELS.length;
@@ -132,6 +195,13 @@ function updateStreetView() {
     const group = mazeArts[index].group;
     group.position.x = x;
     renderScene.add(group);
+    if (index === 1 && heist) {
+      // Preview the authored props with the bakery before arrival, using the
+      // same street placement as its facade. Logic activates at the handoff.
+      heist.group.position.x = x;
+      heist.group.visible = true;
+      renderScene.add(heist.group);
+    }
     for (const lamp of mazeArts[index].lamps) {
       lamp.light.visible = Math.abs(x + lamp.light.position.x - camera.position.x) < halfView + 600;
     }
@@ -229,13 +299,14 @@ function removeObj(list, o) {
 }
 
 const partGeo = new THREE.BoxGeometry(1, 1, 1);
+const flourGeo = new THREE.SphereGeometry(1, 10, 7);
 const partMats = new Map();
 function burst(x, y, z, n, color, speed, size, grav = 900) {
   const rnd = cosmeticRand;
   let mat = partMats.get(color);
   if (!mat) { mat = new THREE.MeshToonMaterial({ color }); partMats.set(color, mat); }
   for (let i = 0; i < n; i++) {
-    const m = new THREE.Mesh(partGeo, mat);
+    const m = new THREE.Mesh(color === 0xf2e5bf ? flourGeo : partGeo, mat);
     const a = rnd(0, Math.PI * 2), sp = rnd(0.3, 1) * speed;
     m.position.set(x + rnd(-10, 10), y + rnd(-10, 10), z + rnd(-10, 10));
     scene.add(m);
@@ -334,10 +405,13 @@ function activateMaze(i) {
 }
 
 function loadLevel(i) {
+  if (state === 'hideout') closeHideout();
   levelIdx = i;
   level = LEVELS[i];
   activateMaze(i);
   clearLevel();
+  heist?.reset(i === 1);
+  rewardToast = ''; rewardTime = 0;
   for (const [x, ...types] of level.cols) {
     let y = x >= 915 ? DUMP_TOP : G;
     for (const t of types) { addBox(t, x, y); y -= SPEC[t].h; }
@@ -528,11 +602,14 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 const MOVE_KEYS = { KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r', KeyW: 'u', ArrowUp: 'u', KeyS: 'd', ArrowDown: 'd' };
 const TRAP_KEYS = new Set(['KeyE', 'KeyX', 'KeyF']);
 window.addEventListener('keydown', e => {
+  if (state === 'hideout') return;
   if (state === 'won' && (e.code === 'KeyD' || e.code === 'ArrowRight')) travelToNext();
   if (e.code === 'Space') { hideKey = true; e.preventDefault(); return; }
   if (MOVE_KEYS[e.code]) { keys[MOVE_KEYS[e.code]] = true; e.preventDefault(); return; }
   if (e.repeat) return;
-  if (TRAP_KEYS.has(e.code)) dropSlick();
+  if (e.code === 'KeyQ') interact();
+  else if (e.code === 'KeyH') openHideout();
+  else if (TRAP_KEYS.has(e.code)) dropSlick();
   else if (e.code === 'KeyR' && state !== 'menu') startLevel(levelIdx);
   else if (e.code === 'KeyM') toggleSound();
   else if (e.code === 'KeyP' || e.code === 'Escape') setPaused(state !== 'paused');
@@ -546,7 +623,12 @@ window.addEventListener('keyup', e => {
   if (MOVE_KEYS[e.code]) keys[MOVE_KEYS[e.code]] = false;
 });
 window.addEventListener('blur', () => { hideKey = false; hideBtnDown = false; keys.l = keys.r = keys.u = keys.d = false; endStick(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && !TEST) setPaused(true); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !TEST) {
+    setPaused(true);
+    updateAudio({ district: levelIdx, activity: 'paused', dt: 0 });
+  }
+});
 
 hideBtn.addEventListener('pointerdown', e => {
   initAudio();
@@ -558,6 +640,8 @@ for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) hideBtn.a
 hideBtn.addEventListener('contextmenu', e => e.preventDefault());
 raidBtn.addEventListener('click', () => { initAudio(); goRoam(); });
 trapBtn.addEventListener('pointerdown', e => { initAudio(); dropSlick(); e.preventDefault(); });
+$('interactBtn').addEventListener('click', () => { initAudio(); interact(); });
+$('homeBtn').addEventListener('click', openHideout);
 for (const b of [raidBtn, trapBtn]) b.addEventListener('contextmenu', e => e.preventDefault());
 
 function toggleSound() {
@@ -590,6 +674,8 @@ overlay.addEventListener('click', e => {
   initAudio();
   const act = btn.dataset.act;
   if (act === 'play') { day = 1; startLevel(0); }
+  else if (act === 'bakery') { day = 1; startLevel(1); }
+  else if (act === 'hideout') openHideout();
   else if (act === 'retry') startLevel(levelIdx);
   else if (act === 'next') {
     travelToNext();
@@ -611,7 +697,8 @@ function showMenu() {
     '<p><b>Raid the trash cans</b> up the fire escapes: ' + (TOUCH ? 'tap RAID, then drag anywhere to run and climb' : 'A/D run, W/S climb, or click RAID') + '. Stand still at a can to dig. Everything goes in your sack.</p>' +
     '<p><b>Haul it back to the slingshot</b>, pull back and let go to smash the boxes.</p>' +
     '<p><b>' + HIDE_HOW + '</b> to duck into a can when someone is coming. ' + (TOUCH ? 'TRAP' : 'E') + ' rips a bag open to trip a guard. Guards cannot follow you along the clotheslines.</p>' +
-    '<div class="row"><button data-act="play">Play</button></div>');
+    '<p class="bakery-menu-note"><b>New: The Golden Croissant.</b> Bounce to the bakery roof, distract the guards, and bring a treasure home.</p>' +
+    '<div class="row"><button data-act="play">Play</button><button data-act="bakery">Bakery heist</button><button class="alt" data-act="hideout">Hideout</button></div>');
 }
 const clock = h => { const hh = ((Math.floor(h) % 24) + 24) % 24, m = Math.floor((h % 1) * 60); return (hh % 12 || 12) + ':' + String(m).padStart(2, '0') + (hh < 12 ? ' AM' : ' PM'); };
 function showWin() {
@@ -622,7 +709,8 @@ function showWin() {
     '<h1>' + level.name + ' eaten!</h1>' +
     '<div class="stars">' + [1, 2, 3].map(n => '<span class="' + (n <= stars ? '' : 'off') + '">&#9733;</span>').join('') + '</div>' +
     '<p>' + throws + ' throws &middot; ' + clock(nxt.hour) + (last ? ' &middot; Day ' + (day + 1) : '') + ' &middot; ' + (TOUCH ? 'Keep going along the street.' : 'Press D or right to keep going.') + '</p>' +
-    '<div class="row"><button data-act="next">Run to ' + nxt.name.toLowerCase() + '</button><button class="alt" data-act="retry">Replay</button></div>');
+    (levelIdx === 1 ? '<p>' + (heist?.snapshot().banked ? 'Golden Croissant brought home!' : 'A golden croissant is hidden on the bakery roof.') + '</p>' : '') +
+    '<div class="row"><button data-act="next">Run to ' + nxt.name.toLowerCase() + '</button><button class="alt" data-act="retry">Replay</button><button class="alt" data-act="hideout">Hideout</button></div>');
   overlay.classList.add('meal');
 }
 function showLose() {
@@ -830,6 +918,17 @@ function enterPerch() {
     taught |= 8;
   }
   showStash();
+  bankTreasure();
+}
+function bankTreasure() {
+  const run = heist?.bank();
+  if (run) {
+    unlockTreasure('golden-croissant');
+    const saved = recordBakeryRun(run);
+    rewardToast = saved.persisted ? 'Golden Croissant saved in your hideout!' : 'Golden Croissant brought home · session only';
+    rewardTime = 5;
+    burst(ra.x, 100, 40, 16, 0xf2c14e, 180, 8); sfx.treasure(); sfx.chatter();
+  }
 }
 
 function nearCan(reach) {
@@ -853,10 +952,10 @@ function dropSlick() {
   return true;
 }
 
-function makeNoise(x, floor) {
+function makeNoise(x, floor, radius = ROAM.noise) {
   for (const g of guards) {
     if (!g.active || (g.state !== 'patrol' && g.state !== 'search')) continue;
-    if (Math.abs(g.a.x - x) + Math.abs(g.a.h - floor.h) > ROAM.noise) continue;
+    if (Math.abs(g.a.x - x) + Math.abs(g.a.h - floor.h) > radius) continue;
     g.state = 'investigate'; g.t = 0; g.last = { x, floor };
   }
 }
@@ -871,13 +970,18 @@ function updateRoam(dt) {
   }
   if (inCan) return;
 
+  if (state === 'play' && heist?.move(ra, dt)) {
+    if (ra.mode === 'floor' && ra.floor.id === 'g' && ra.x >= PERCH_X) enterPerch();
+    return;
+  }
+
   stepAgent(nav, ra, inp, dt, RAC_MOVE);
   if (ra.landed) { ra.landed = false; sfx.thud(7); burst(ra.x, ra.h + 4, 24, 4, 0x8a8fa8, 110, 6, 300); }
 
   // stand still beside a can to dig through it; every piece goes in the sack
   const c = !inp.mx && !inp.my ? nearCan(38) : null;
   if (c && c.loot.length && state === 'play') {
-    if (rumCan !== c) { rumCan = c; rumT = 0; }
+    if (rumCan !== c) { rumCan = c; rumT = 0; sfx.sniff(); }
     rumT += dt; c.shake = Math.max(c.shake, 0.7);
     if (rumT >= ROAM.rummage) {
       rumT = 0;
@@ -903,6 +1007,7 @@ function guardSees(g) {
 }
 
 function caught(g) {
+  heist?.drop();
   if (sack.length) { burst(ra.x, ra.h + 70, 24, 12, 0xb89a62, 300, 10); sack = []; }
   hurtRaccoon();
   g.state = 'gloat'; g.t = 0; g.dur = 1.5;
@@ -1278,7 +1383,11 @@ function updateRaccoon(dt) {
     g.visible = !inCan && (rc.invuln <= 0 || Math.sin(time * 40) > -0.3);
     if (rc.mode === 'hit' && rc.modeT > 0.62) rc.mode = 'stand';
     let y = ra.h, z = 24, faceY = ra.face > 0 ? -0.3 : Math.PI + 0.3, lineY = 0;
-    if (ra.mode === 'rope') {
+    if (ra.mode === 'zipline') {
+      rig.play(heist?.zipAttached ? 'hang' : 'leap', .1, .5); z = 40; faceY = -.3;
+    } else if (ra.mode === 'spring') {
+      rig.play('leap', .08); z = 40;
+    } else if (ra.mode === 'rope') {
       lineY = ra.rope.h + ROPE_UP - ropeSag(ra.rope, ra.x);
       y = lineY - 142; z = 34;
       if (ra.moving) rc.ropePh += dt * 9;
@@ -1286,7 +1395,9 @@ function updateRaccoon(dt) {
     } else if (rc.mode === 'hit') { /* keep the hit reaction */ }
     else if (ra.mode === 'ladder') { rig.play('climb', 0.1, ra.climb ? 1.25 : 0); faceY = Math.PI / 2; z = -8; }
     else if (ra.mode === 'fall') rig.play('fall', 0.08);
-    else if (rumCan) { rig.play('rummage', 0.1); faceY = rumCan.x >= ra.x ? -0.5 : Math.PI + 0.5; z = 26; }
+    else if (heist?.pickupT > 0 && !ra.moving) rig.play('treasure', .1);
+    else if (heist?.pushT > 0) rig.play('pushCart', .08);
+    else if (rumCan) { rig.play(rumT < .25 ? 'sniff' : 'rummage', 0.1); faceY = rumCan.x >= ra.x ? -0.5 : Math.PI + 0.5; z = 26; }
     else if (ra.moving) rig.play('run', 0.1, 1.15);
     else rig.play('prowlIdle', 0.15);
     rac.root.rotation.y = angleDamp(rac.root.rotation.y, faceY, 14, dt);
@@ -1300,7 +1411,13 @@ function updateRaccoon(dt) {
     const focus = ra.mode === 'ladder' ? .42 : rumCan ? .53 : ra.moving ? .24 : 0;
     const alert = rc.mode === 'hit' || ra.mode === 'fall' ? .95 : chased ? .7 : .13;
     updateRaccoonFace(dt, focus, alert);
-    if (ra.mode === 'rope') {
+    if (ra.mode === 'zipline' && heist?.zipAttached) {
+      g.updateMatrixWorld(true);
+      pouchW.set(scene.position.x + ra.x + 10, ra.h + 146, 40);
+      ik2(J.uarmR, J.farmR, J.handR, pouchW, -1);
+      gripW.set(scene.position.x + ra.x - 10, ra.h + 146, 40);
+      ik2(J.uarmL, J.farmL, J.handL, gripW, -1);
+    } else if (ra.mode === 'rope') {
       // hand over hand along the line
       g.updateMatrixWorld(true);
       const s = Math.sin(rc.ropePh) * 13;
@@ -1496,6 +1613,19 @@ function updateHud(n) {
     : !(taught & 1) ? 'Pull the slingshot back and let go.'
     : !(taught & 2) ? HIDE_HOW + ' to duck into the can.'
     : !(taught & 4) ? (TOUCH ? 'RAID' : 'A or the RAID button') + ' sends you out for more trash.' : '');
+  const bakery = heist?.snapshot();
+  $('heistHud').hidden = !(bakery?.active && state === 'play');
+  if (bakery?.active) {
+    setText('heistGoal', bakery.banked ? 'Treasure brought home. Visit your hideout.'
+      : bakery.carrying ? 'Get it home! Rooftop zipline or slingshot.'
+      : 'Find the Golden Croissant on the roof.');
+    setText('heistSteps', [bakery.bounced ? '✓ Awning' : 'Awning', bakery.cart ? '✓ Cart' : 'Cart', bakery.escaped ? '✓ Escape' : 'Escape'].join(' · '));
+  }
+  const context = state === 'play' && where === 'roam' && !inCan && rc.mode !== 'hit' ? heist?.context(ra) : null;
+  $('interactBtn').hidden = !context;
+  if (context) setText('interactLabel', context.label);
+  $('treasureToast').hidden = rewardTime <= 0;
+  if (rewardTime > 0) setText('treasureToast', rewardToast);
 }
 
 // ---------- camera ----------
@@ -1508,6 +1638,14 @@ function resize() {
   placeCamera(0);
 }
 function placeCamera(dt) {
+  if (state === 'hideout') {
+    const portrait = cam.aspect < 1;
+    const D = portrait ? 1550 : cam.aspect < 1.5 ? 1250 : 1100;
+    camera.position.set(scene.position.x - (portrait ? 1040 : 830), portrait ? 960 : 1140, D);
+    camera.lookAt(scene.position.x - (portrait ? 1040 : 830), portrait ? 860 : 1010, 70);
+    updateStreetView();
+    return;
+  }
   let tx = 0, tz = aim ? 1 + 0.035 * (pullFrac()) : 1, ty = 0, rate = 2.4;
   const p = projs[projs.length - 1];
   const cameraState = state === 'paused' ? pausedFrom : state;
@@ -1516,7 +1654,7 @@ function placeCamera(dt) {
     // on foot the camera closes in and follows him through the maze
     tz = cam.aspect < 1 ? 0.5 : cam.aspect < 1.5 ? 0.7 : 0.84;
     tx = Math.min(ra.x + ra.face * 70 - 672, 0);
-    ty = clamp(ra.h - 150, 0, 440) * 0.8;
+    ty = clamp(ra.h - 150, 0, 900) * 0.8;
     rate = 5;
   } else if (cameraState === 'travel' || cameraState === 'won' || (cameraState === 'winning' && endT >= 5.3)) {
     tx = rac.outer.position.x - 672;
@@ -1540,8 +1678,18 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', resi
 
 // ---------- main loop ----------
 function update(dt) {
-  if (state === 'paused') { raidBtn.hidden = trapBtn.hidden = true; placeCamera(dt); return; }
+  if (state === 'hideout') {
+    rac.rig.play('prowlIdle', .25); rac.rig.update(dt); updateRaccoonFace(dt, .15, 0);
+    if (denTrophy) denTrophy.rotation.y += dt * .25;
+    updateAudio({ district: 1, activity: 'hideout', dt });
+    placeCamera(dt); return;
+  }
+  if (state === 'paused') {
+    raidBtn.hidden = trapBtn.hidden = $('interactBtn').hidden = true;
+    updateAudio({ district: levelIdx, activity: 'paused', dt }); placeCamera(dt); return;
+  }
   time += dt;
+  rewardTime = Math.max(0, rewardTime - dt);
   if (state === 'play') levelTime += dt;
   throwCool = Math.max(0, throwCool - dt);
   if (hideHeld()) aim = null;
@@ -1556,17 +1704,23 @@ function update(dt) {
   if (where === 'roam' && (state === 'play' || state === 'lost')) updateRoam(dt);
   updateMaze(dt);
   updateRaccoon(dt);
+  heist?.update(dt, time, ra, guards, state === 'play' && where === 'roam' && !inCan, rac);
   updateProjectiles(dt);
   syncMeshes();
   updateAimVisuals();
   updateParticles(dt);
   world.update(dt, time);
+  updateAudio({ district: levelIdx, activity: state, dt, tension: chased ? 1 : wk.alert,
+    moving: state === 'play' && where === 'roam' && ra.moving && ra.mode === 'floor' && !inCan,
+    surface: ra.floor?.roof ? 'stone' : ra.h > 0 ? 'metal' : 'stone' });
 
   const n = blockers();
   if (state === 'play') {
     clearT = n === 0 && levelTime > 1 ? clearT + dt : 0;
     if (clearT > 0.8) {
       state = 'winning';
+      heist?.cancelFlight();
+      bankTreasure();
       endT = 0;
       rc.splashed = false;
       aim = null;
@@ -1638,6 +1792,13 @@ if (TEST) {
   window.TPH = {
     ready: true,
     artReady,
+    bakeryArtReady: () => !!bakeryProps,
+    heist: () => heist?.snapshot(),
+    heistStreet: () => ({ visible: !!heist?.group.parent && heist.group.visible, offset: heist?.group.position.x }),
+    interact,
+    openHideout,
+    closeHideout,
+    progress: getProgress,
     hasRaccoonSkin: () => rac.root.children.some(mesh => mesh.isSkinnedMesh && mesh.skeleton.bones.includes(rac.J.chest)),
     hasRaccoonGroom: () => rac.groom.some(mesh =>
       mesh.isSkinnedMesh && mesh.skeleton.bones.includes(rac.J.tail4)),
@@ -1647,6 +1808,7 @@ if (TEST) {
     get frames() { return frames; },
     run(v) { running = v; last = performance.now(); lag = 0; },
     step,
+    render: () => view.render(0, time),
     seed: n => seedRandom(n),
     start: i => startLevel(i),
     info: () => ({
