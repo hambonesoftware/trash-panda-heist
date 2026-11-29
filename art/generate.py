@@ -1040,6 +1040,164 @@ def scenery():
     finish()
 
 
+def district_architecture():
+    """Author a reusable masonry, window and storefront kit for the street."""
+    bakery_bricks = [material("Bakery fired clay " + str(i), color, .86) for i, color in enumerate(
+        ("a76e52", "b47b59", "966148", "ba8463"))]
+    limestone = material("Bakery limestone", "d7c5a1", .87)
+    teal = material("Bakery painted shutters", "467e78", .7)
+    concrete = material("Market precast concrete", "9faaa5", .88)
+    panel = material("Market panel edges", "b8c4bd", .76)
+    market_trim = material("Market green enamel", "4b7960", .5, .18)
+    grill_boards = [material("Grill weathered timber " + str(i), color, .9) for i, color in enumerate(
+        ("695445", "7b6050", "806655", "705a4c"))]
+    grill_stone = material("Grill foundation stone", "897363", .92)
+    dark_trim = material("Grill oxblood trim", "5f3834", .7)
+
+    def masonry(width, height, bw, bh, palette):
+        courses = {mat: ([], []) for mat in palette}
+        for row in range(math.ceil(height / bh)):
+            for col in range(math.ceil(width / bw) + 1):
+                x = -width/2 + col*bw + (row % 2)*bw/2
+                left, right = max(-width/2, x-bw/2+1.5), min(width/2, x+bw/2-1.5)
+                if right-left < 3:
+                    continue
+                vertices, faces = courses[palette[(row*13+col*7) % len(palette)]]
+                low, high = row*bh+1.5, min(height, (row+1)*bh-1.5)
+                n = len(vertices)
+                vertices.extend([(left, low, 2), (right, low, 2), (right, high, 2), (left, high, 2),
+                                 (left, low, -1), (right, low, -1), (right, high, -1), (left, high, -1)])
+                for face in ((0,1,2,3), (0,4,5,1), (1,5,6,2), (2,6,7,3), (3,7,4,0)):
+                    faces.append(tuple(n+i for i in face))
+        for mat, (vertices, faces) in courses.items():
+            surface("Recessed masonry courses", vertices, faces, mat, smooth=False)
+
+    for style, trim, base in (("bakery", limestone, bakery_bricks[0]),
+                              ("market", market_trim, concrete), ("grill", dark_trim, grill_boards[0])):
+        socket("facade-" + style)
+        box((0, 420, -25), (1500, 840, 46), 5, base)
+        if style == "bakery":
+            masonry(1500, 840, 62, 26, bakery_bricks)
+            for x in (-737, 737):
+                for y in range(25, 840, 45):
+                    box((x, y, 7), (38 if y % 90 == 25 else 55, 39, 18), 2, limestone)
+            for x, top in ((-620, 862), (-375, 890), (0, 922), (375, 890), (620, 862)):
+                box((x, (840+top)/2, -9), (252 if x else 500, top-840, 53), 3, base)
+                box((x, top, 4), (260 if x else 510, 14, 72), 2.5, trim)
+        elif style == "market":
+            for y in range(84, 840, 170):
+                for x in range(-680, 750, 136):
+                    box((x, y, 2), (130, 164, 10), 2.4, panel if (x+y) % 3 == 0 else concrete)
+            for x in (-740, -360, 360, 740):
+                box((x, 431, 18), (18, 860, 32), 2, trim)
+            for x in (-500, 0, 500):
+                box((x, 872, -13), (320, 50, 62), 5, iron)
+                box((x, 902, 3), (340, 12, 88), 2, panel)
+                for dx in range(-132, 140, 24):
+                    box((x+dx, 872, 20), (7, 34, 5), 1, edge)
+        else:
+            masonry(1500, 170, 104, 42, [grill_stone])
+            for i, x in enumerate(range(-728, 750, 52)):
+                box((x, 504, 3), (49, 668, 13), 2, grill_boards[i % 4])
+                box((x-23, 506, 12), (5, 666, 8), 1, grill_boards[(i+1) % 4])
+            for x in (-690, 690):
+                box((x, 430, 20), (28, 860, 32), 2, trim)
+            box((470, 899, -9), (110, 135, 82), 3, grill_stone)
+            box((470, 968, -5), (140, 12, 102), 3, iron)
+            box((0, 854, 8), (1550, 28, 110), 4, trim, -.035)
+        for y in (12, 835):
+            box((0, y, 13), (1520, 20, 48), 3, trim)
+        rod((727, 20, 26), (727, 816, 26), 6, 6, edge)
+        for y in range(70, 810, 125):
+            box((727, y, 22), (22, 8, 21), 1.4, iron)
+        finish()
+
+        socket("window-" + style)
+        if style == "bakery":
+            outer = [(-46, -59), (46, -59), (46, 22)]
+            inner = [(-35, -46), (35, -46), (35, 22)]
+            for i in range(1, 25):
+                a = math.pi*i/24
+                outer.append((46*math.cos(a), 22+46*math.sin(a)))
+                inner.append((35*math.cos(a), 22+35*math.sin(a)))
+        else:
+            ow, oh, iw, ih = (77, 45, 68, 35) if style == "market" else (36, 69, 26, 58)
+            outer = [(-ow,-oh), (ow,-oh), (ow,oh), (-ow,oh)]
+            inner = [(-iw,-ih), (iw,-ih), (iw,ih), (-iw,ih)]
+        vertices, faces = [], []
+        for outline, depth in ((outer, 5), (inner, 5), (inner, -6), (outer, -6)):
+            vertices.extend((x,y,depth) for x,y in outline)
+        n = len(outer)
+        for layer in range(4):
+            for i in range(n):
+                j = (i+1) % n
+                faces.append((layer*n+i, layer*n+j, ((layer+1)%4)*n+j, ((layer+1)%4)*n+i))
+        surface("Profiled open window surround", vertices, faces, trim, smooth=False)
+        sill = -59 if style == "bakery" else -46 if style == "market" else -69
+        box((0, sill, 9), (105 if style == "bakery" else 165 if style == "market" else 92, 10, 31), 2, trim)
+        if style == "bakery":
+            for sign in (-1, 1):
+                box((sign*59, -3, 4), (19, 108, 8), 2, teal)
+                for y in range(-45, 48, 12):
+                    box((sign*59, y, 9), (15, 5, 4), .8, edge)
+        else:
+            box((0, 0 if style == "market" else 10, 5), (5 if style == "market" else 53, 70 if style == "market" else 5, 5), 1, trim)
+        finish()
+
+        socket("storefront-" + style)
+        box((0, 280, -1), (1600, 560, 40), 4, base)
+        for y in (12, 550):
+            box((0, y, 23), (1610, 18, 46), 3, trim)
+        for x in (-790, 790):
+            box((x, 276, 25), (26, 548, 48), 3, trim)
+        if style == "market":
+            for x in range(-720, 800, 180):
+                box((x, 270, 21), (5, 510, 7), 1, iron)
+            for y in (185, 375):
+                box((0, y, 22), (1580, 6, 9), 1, iron)
+        elif style == "bakery":
+            for x in range(-750, 800, 150):
+                box((x, 140, 22), (144, 266, 5), 1, bakery_bricks[(x//150) % 4])
+        else:
+            for x in range(-750, 800, 100):
+                box((x, 278, 23), (6, 530, 8), 1, grill_boards[(x//100) % 4])
+        # The live roll-up door remains in front of this recessed surround.
+        for x in (164, 306):
+            box((x, 151, 27), (16, 210, 32), 2, trim)
+        box((235, 263, 34), (166, 18, 58), 2, trim)
+        box((-120, 570, 0), (1360, 26, 100), 4, trim)
+        finish()
+
+
+def raidable_can():
+    steel = material("Galvanized can steel", "87999e", .57, .52)
+    rim = material("Rolled galvanized edges", "b4c1c2", .43, .58)
+    inner = material("Can interior", "343c43", .86, .12)
+    socket("trash-can")
+    loft([(0,0,0,26,26), (0,3,0,28,28), (0,8,0,28.4,28.4),
+          (0,65,0,31.7,31.7), (0,72,0,32,32), (0,76,0,33,33)], steel, 36)
+    for y, radius in ((4,28.5), (69,32.2), (74,33.2)):
+        rod((0,y,0),(0,y+2.3,0),radius,radius,rim,36)
+    rod((0,75.6,0),(0,76,0),30.5,30.5,inner,36)
+    for i in range(24):
+        a = math.tau*i/24
+        rod((28.8*math.cos(a),9,28.8*math.sin(a)),
+            (31.9*math.cos(a),65,31.9*math.sin(a)), .9,.9,rim,5)
+    for sign in (-1,1):
+        for x in (-7,7):
+            rod((x,53,sign*31.8),(x,62,sign*36),1.5,1.5,rim,8)
+        rod((-7,62,sign*36),(7,62,sign*36),1.7,1.7,rim,10)
+    finish()
+    socket("trash-can-lid")
+    loft([(0,0,0,36,36), (0,3,0,36,36), (0,5,0,33.5,33.5),
+          (0,8,0,24,24), (0,10,0,12,12), (0,10.5,0,.5,.5)], steel, 36)
+    rod((0,0,0),(0,2,0),36.4,36.4,rim,36)
+    for x in (-6,6):
+        rod((x,10,0),(x,17,0),1.5,1.5,rim,10)
+    rod((-6,17,0),(6,17,0),1.6,1.6,rim,10)
+    finish()
+
+
 def props():
     socket("slingshot")
     rod((0, -25, 0), (0, 1, 0), 3.2, 3.1, walnut)
@@ -1223,6 +1381,8 @@ raccoon()
 raccoon_rig, raccoon_pivots = skin_raccoon()
 worker()
 scenery()
+district_architecture()
+raidable_can()
 props()
 
 # Export one mesh per socket with material primitives. Copies of the glTF

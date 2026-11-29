@@ -6,7 +6,7 @@ import { buildNav, newAgent, stepAgent, route, standingSpot, ropeSag } from './m
 import { buildMaze, slickMesh, sackMesh } from './mazeart.js';
 import { ik2 } from './rig.js';
 import { initAudio, sfx, toggleMute, isMuted } from './audio.js';
-import { rand, lerp, clamp, damp, smooth, angleDamp, seedRandom } from './util.js';
+import { rand, cosmeticRand, lerp, clamp, damp, smooth, angleDamp, seedRandom } from './util.js';
 import {
   G, STEP, STEP_MS, GRAV, AIR, RS, CAN_X, RAC_X, ZONE, DUMP_TOP, DOOR_X, DOCK_Y, DOCK_Z, STAND_X,
   MAX_PULL, MIN_PULL, POWER, SPEC, AMMO, LEVELS, MAZES, THEMES, ROAM, PERCH_X, ROPE_UP,
@@ -230,7 +230,8 @@ function removeObj(list, o) {
 
 const partGeo = new THREE.BoxGeometry(1, 1, 1);
 const partMats = new Map();
-function burst(x, y, z, n, color, speed, size, grav = 900, rnd = rand) {
+function burst(x, y, z, n, color, speed, size, grav = 900) {
+  const rnd = cosmeticRand;
   let mat = partMats.get(color);
   if (!mat) { mat = new THREE.MeshToonMaterial({ color }); partMats.set(color, mat); }
   for (let i = 0; i < n; i++) {
@@ -305,6 +306,7 @@ function clearLevel() {
   for (const f of flying) scene.remove(f.mesh);
   for (const p of parts) scene.remove(p.m);
   flying.length = parts.length = killQueue.length = 0;
+  Engine.clear(engine);
   for (const d of trail) d.visible = false;
 }
 
@@ -359,7 +361,12 @@ function loadLevel(i) {
   });
   showStash();
   spawnGrace = ROAM.stun;
-  Object.assign(rc, { mode: 'stand', modeT: 0, hide: 0, invuln: 0, aimW: 0, splashed: false, offX: 0 });
+  Object.assign(rc, { mode: 'stand', modeT: 0, hide: 0, invuln: 0, aimW: 0, splashed: false, offX: 0,
+    blink: 2, tailA: 0, tailV: 0, lastX: STREET_ENTRY, releaseT: 0, ropePh: 0 });
+  hideKey = hideBtnDown = spottedLatch = false;
+  keys.l = keys.r = keys.u = keys.d = false;
+  endStick();
+  shake = 0;
   Object.assign(pouch, { x: REST.x, wy: REST.wy, vx: 0, vy: 0 });
   rac.outer.visible = true;
   rac.outer.position.set(ra.x, ra.h, 24);
@@ -372,11 +379,18 @@ function loadLevel(i) {
   wk.outer.visible = false;
 }
 
-function startLevel(i) {
+function startLevel(i, arriving = false) {
   loadLevel(i);
   state = 'play';
   pausedFrom = null;
   hideOverlay();
+  closeUp = null;
+  if (!arriving) {
+    cam.off = STREET_ENTRY + 70 - 672;
+    cam.zoom = cam.aspect < 1 ? .5 : cam.aspect < 1.5 ? .7 : .84;
+    cam.up = 0;
+    placeCamera(0);
+  }
 }
 
 function travelToNext() {
@@ -698,7 +712,7 @@ function residentLand(f) {
   const e = f.extra;
   e.can.loot.push(e.lootType);
   e.can.show();
-  burst(e.can.x, e.can.floor.h + 92, 0, 5, 0xdfe3ee, 150, 6, 900, resRand);
+  burst(e.can.x, e.can.floor.h + 92, 0, 5, 0xdfe3ee, 150, 6, 900);
   sfx.thud(5);
 }
 
@@ -987,6 +1001,12 @@ function updateMaze(dt) {
   for (const l of maze.lamps) { l.light.intensity = 420 * world.night; l.bulb.visible = world.night > 0.2; }
   updateGuards(dt);
   maze.update(dt, time);
+  for (const art of mazeArts) {
+    for (const material of art.windowMats) {
+      material.color.setRGB(lerp(.72, 1.25, world.night), lerp(.66, 1.10, world.night), lerp(.56, .94, world.night));
+    }
+    art.roomMat.color.setRGB(lerp(.85, 1.35, world.night), lerp(.72, 1.12, world.night), lerp(.55, .8, world.night));
+  }
   const n = Math.min(sack.length, 10);
   sackM.visible = n > 0 && where === 'roam';
   sackM.scale.setScalar(0.55 + n * 0.11);
@@ -1144,7 +1164,7 @@ function poseRaccoonFace(blink, focus, alert) {
 
 function updateRaccoonFace(dt, focus = 0, alert = 0) {
   rc.blink -= dt;
-  if (rc.blink < -.12) rc.blink = rand(1.5, 4);
+  if (rc.blink < -.12) rc.blink = cosmeticRand(1.5, 4);
   // Keep the original blink cadence and close/reopen the lids over a few frames.
   const blink = 1 - smooth(clamp(Math.abs(rc.blink + .055) / .065, 0, 1));
   poseRaccoonFace(blink, focus, alert);
@@ -1174,7 +1194,7 @@ function updateRaccoon(dt) {
       const next = (levelIdx + 1) % LEVELS.length;
       if (next === 0) day++;
       cam.off -= STREET_SPAN;
-      startLevel(next);
+      startLevel(next, true);
       // Match the last travel frame to the next block's local coordinates.
       rac.outer.position.set(STREET_ENTRY, 0, 24);
       rc.lastX = STREET_ENTRY;
@@ -1213,7 +1233,7 @@ function updateRaccoon(dt) {
       hourNow = level.hour + 6 * smooth(k);
       world.setTime(hourNow);
       if (Math.floor(hourNow) !== before) sfx.tick();
-      if (Math.floor(endT * 5) !== Math.floor((endT - dt) * 5) && k < 1) { burst(1050 + rand(-40, 40), 180, 10, 2, 0xf2c14e, 150, 7); sfx.munch(); }
+      if (Math.floor(endT * 5) !== Math.floor((endT - dt) * 5) && k < 1) { burst(1050 + cosmeticRand(-40, 40), 180, 10, 2, 0xf2c14e, 150, 7); sfx.munch(); }
     } else if (endT < 1.0) {
       rig.play('run', 0.15);
       const k = endT / 1.0;
@@ -1495,8 +1515,7 @@ function placeCamera(dt) {
   if (roaming) {
     // on foot the camera closes in and follows him through the maze
     tz = cam.aspect < 1 ? 0.5 : cam.aspect < 1.5 ? 0.7 : 0.84;
-    const half = 750 * tz;
-    tx = clamp(ra.x + ra.face * 70 - 672, -1700 + half - 672, 0);
+    tx = Math.min(ra.x + ra.face * 70 - 672, 0);
     ty = clamp(ra.h - 150, 0, 440) * 0.8;
     rate = 5;
   } else if (cameraState === 'travel' || cameraState === 'won' || (cameraState === 'winning' && endT >= 5.3)) {
@@ -1511,7 +1530,7 @@ function placeCamera(dt) {
     updateStreetView();
     return;
   }
-  const D = cam.D * cam.zoom, sx = rand(-1, 1) * shake, sy = rand(-1, 1) * shake;
+  const D = cam.D * cam.zoom, sx = cosmeticRand(-1, 1) * shake, sy = cosmeticRand(-1, 1) * shake;
   camera.position.set(scene.position.x + 600 + cam.off + sx, 250 + D * 0.1 + sy + cam.up, D);
   camera.lookAt(scene.position.x + 745 + cam.off + sx * 0.5, 235 + sy * 0.5 + cam.up, 0);
   updateStreetView();
@@ -1680,6 +1699,9 @@ if (TEST) {
     setTime(h) { hourNow = h; world.setTime(h); },
     popResidents() { for (const r of residents) if (r.state === 'idle') r.timer = 0; },
     autoplay(levelI, seedN, limit = 480) {
+      time = 0;
+      engine.timing.timestamp = 0;
+      engine.timing.lastDelta = STEP_MS;
       seedRandom(seedN);
       resSeed = (seedN * 2654435761) >>> 0;   // the neighbours' own stream too, so a seed always replays the same game
       day = 1;

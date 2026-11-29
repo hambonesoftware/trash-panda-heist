@@ -49,9 +49,8 @@ export const ROAM = {
 export const STREET_SPAN = 3500;
 export const STREET_ENTRY = ROAM.xMin + 40;
 export const STREET_EXIT = 1290;
-// Floors are identical across every complex (so the slingshot, perch and camera framing never
-// have to move); what changes building to building is which ladders join them, where the cans
-// and guards sit, and who lives on the balconies.
+// Midnight keeps its original fire escape. Every complex shares the ground and slingshot
+// coordinates, while its balconies, crossings and ladder routes form a different board.
 const FLOORS = [
   { id: 'g', h: 0,   x0: -1600, x1: 340 },
   { id: 'A', h: 260, x0: -1500, x1: -1020 },
@@ -59,8 +58,7 @@ const FLOORS = [
   { id: 'C', h: 520, x0: -1320, x1: -860 },
   { id: 'D', h: 520, x0: -560,  x1: -180 },
 ];
-// The two aerial crossings live in the only gaps the floors leave at each height, so every
-// building shares them; only the ladders, cans and guards are redrawn complex to complex.
+// Midnight crossings join the original balcony gaps.
 const ROPES = [
   { h: 260, x0: -1020, x1: -760 },
   { h: 520, x0: -860,  x1: -560 },
@@ -96,87 +94,117 @@ export const MAZES = [
       { floor: 'D', x: -250, every: [16, 28] },
     ],
   },
-  { // Breakfast: Sunrise Bakery. A tall direct ladder straight to the roof instead of a two-stage climb.
-    floors: FLOORS, ropes: ROPES,
+  { // Breakfast: Sunrise Bakery. Low shop awnings and a direct roof ladder.
+    floors: [
+      { id: 'g', h: 0, x0: -1600, x1: 340 },
+      { id: 'A', h: 220, x0: -1510, x1: -970 },
+      { id: 'B', h: 220, x0: -720, x1: -260 },
+      { id: 'C', h: 480, x0: -1370, x1: -820 },
+      { id: 'D', h: 480, x0: -600, x1: -150 },
+    ],
+    ropes: [
+      { h: 220, x0: -970, x1: -720 },
+      { h: 480, x0: -820, x1: -600 },
+    ],
     ladders: [
-      { x: -1470, h0: 0,   h1: 260 },
-      { x: -900,  h0: 0,   h1: 520 },
-      { x: -600,  h0: 0,   h1: 260 },
-      { x: -320,  h0: 260, h1: 520 },
+      { x: -1460, h0: 0, h1: 220 },
+      { x: -900, h0: 0, h1: 480 },
+      { x: -660, h0: 0, h1: 220 },
+      { x: -320, h0: 220, h1: 480 },
     ],
     cans: [
-      { x: -200,  floor: 'g', loot: ['can', 'can'] },
-      { x: -850,  floor: 'g', loot: ['bag', 'can'] },
+      { x: -200, floor: 'g', loot: ['can', 'can'] },
+      { x: -850, floor: 'g', loot: ['bag', 'can'] },
       { x: -1350, floor: 'g', loot: ['can', 'banana'] },
-      { x: -1250, floor: 'A', loot: ['fish', 'bag'] },
-      { x: -550,  floor: 'B', loot: ['bag', 'bottle'] },
-      { x: -1200, floor: 'C', loot: ['melon', 'bottle'] },
-      { x: -250,  floor: 'D', loot: ['melon', 'fish'] },
+      { x: -1240, floor: 'A', loot: ['fish', 'bag'] },
+      { x: -500, floor: 'B', loot: ['bag', 'bottle'] },
+      { x: -1190, floor: 'C', loot: ['melon', 'bottle'] },
+      { x: -240, floor: 'D', loot: ['melon', 'fish'] },
     ],
     guards: [
       { floor: 'g', x: -700, x0: -1480, x1: -120 },
-      { floor: 'B', x: -500, x0: -740,  x1: -120 },
+      { floor: 'B', x: -490, x0: -690, x1: -280 },
     ],
     residents: [
-      { floor: 'A', x: -1350, every: [14, 24] },
-      { floor: 'B', x: -850, every: [18, 30] },
-      { floor: 'D', x: -200, every: [16, 28] },
+      { floor: 'A', x: -1340, every: [14, 24] },
+      { floor: 'B', x: -610, every: [18, 30] },
+      { floor: 'D', x: -210, every: [16, 28] },
     ],
   },
-  { // Lunch: Green Park Market. Floor D gets its own tall ladder, so B hangs off the far rope instead.
-    floors: FLOORS, ropes: ROPES,
+  { // Lunch: Green Park Market. Broad high balconies with the tallest near-side roof access.
+    floors: [
+      { id: 'g', h: 0, x0: -1600, x1: 340 },
+      { id: 'A', h: 300, x0: -1450, x1: -1060 },
+      { id: 'B', h: 300, x0: -850, x1: -190 },
+      { id: 'C', h: 560, x0: -1360, x1: -920 },
+      { id: 'D', h: 560, x0: -680, x1: -120 },
+    ],
+    ropes: [
+      { h: 300, x0: -1060, x1: -850 },
+      { h: 560, x0: -920, x1: -680 },
+    ],
     ladders: [
-      { x: -1100, h0: 0,   h1: 260 },
-      { x: -1200, h0: 260, h1: 520 },
-      { x: -650,  h0: 0,   h1: 260 },
-      { x: -220,  h0: 0,   h1: 520 },
+      { x: -1120, h0: 0, h1: 300 },
+      { x: -1210, h0: 300, h1: 560 },
+      { x: -770, h0: 0, h1: 300 },
+      { x: -250, h0: 0, h1: 560 },
     ],
     cans: [
-      { x: -150,  floor: 'g', loot: ['can', 'can'] },
-      { x: -800,  floor: 'g', loot: ['bag', 'can'] },
+      { x: -150, floor: 'g', loot: ['can', 'can'] },
+      { x: -800, floor: 'g', loot: ['bag', 'can'] },
       { x: -1300, floor: 'g', loot: ['can', 'banana'] },
-      { x: -1400, floor: 'A', loot: ['fish', 'bag'] },
-      { x: -500,  floor: 'B', loot: ['bag', 'bottle'] },
-      { x: -1150, floor: 'C', loot: ['melon', 'bottle'] },
-      { x: -350,  floor: 'D', loot: ['melon', 'fish'] },
+      { x: -1380, floor: 'A', loot: ['fish', 'bag'] },
+      { x: -490, floor: 'B', loot: ['bag', 'bottle'] },
+      { x: -1130, floor: 'C', loot: ['melon', 'bottle'] },
+      { x: -380, floor: 'D', loot: ['melon', 'fish'] },
     ],
     guards: [
       { floor: 'g', x: -900, x0: -1480, x1: -120 },
-      { floor: 'D', x: -300, x0: -540,  x1: -200 },
+      { floor: 'D', x: -330, x0: -650, x1: -150 },
     ],
     residents: [
       { floor: 'A', x: -1300, every: [14, 24] },
-      { floor: 'B', x: -800, every: [18, 30] },
-      { floor: 'D', x: -150, every: [16, 28] },
+      { floor: 'B', x: -720, every: [18, 30] },
+      { floor: 'D', x: -170, every: [16, 28] },
     ],
   },
-  { // Dinner: Bayou Bar & Grill, a small-town roadhouse. Full two-stage climbs both sides, busiest crew of the night.
-    floors: FLOORS, ropes: ROPES,
+  { // Dinner: Bayou Bar & Grill. Long lower terraces, narrow roofs and two-stage climbs.
+    floors: [
+      { id: 'g', h: 0, x0: -1600, x1: 340 },
+      { id: 'A', h: 240, x0: -1530, x1: -900 },
+      { id: 'B', h: 240, x0: -610, x1: -150 },
+      { id: 'C', h: 540, x0: -1300, x1: -1000 },
+      { id: 'D', h: 540, x0: -520, x1: -210 },
+    ],
+    ropes: [
+      { h: 240, x0: -900, x1: -610 },
+      { h: 540, x0: -1000, x1: -520 },
+    ],
     ladders: [
-      { x: -1420, h0: 0,   h1: 260 },
-      { x: -1060, h0: 260, h1: 520 },
-      { x: -680,  h0: 0,   h1: 260 },
-      { x: -340,  h0: 260, h1: 520 },
+      { x: -1450, h0: 0, h1: 240 },
+      { x: -1110, h0: 240, h1: 540 },
+      { x: -570, h0: 0, h1: 240 },
+      { x: -350, h0: 240, h1: 540 },
     ],
     cans: [
-      { x: -230,  floor: 'g', loot: ['can', 'can'] },
-      { x: -870,  floor: 'g', loot: ['bag', 'can'] },
+      { x: -230, floor: 'g', loot: ['can', 'can'] },
+      { x: -870, floor: 'g', loot: ['bag', 'can'] },
       { x: -1330, floor: 'g', loot: ['can', 'banana'] },
-      { x: -1200, floor: 'A', loot: ['fish', 'bag'] },
-      { x: -480,  floor: 'B', loot: ['bag', 'bottle'] },
-      { x: -1150, floor: 'C', loot: ['melon', 'bottle'] },
-      { x: -280,  floor: 'D', loot: ['melon', 'fish'] },
+      { x: -1230, floor: 'A', loot: ['fish', 'bag'] },
+      { x: -460, floor: 'B', loot: ['bag', 'bottle'] },
+      { x: -1170, floor: 'C', loot: ['melon', 'bottle'] },
+      { x: -290, floor: 'D', loot: ['melon', 'fish'] },
     ],
     guards: [
-      { floor: 'g', x: -900,  x0: -1480, x1: -120 },
-      { floor: 'B', x: -450,  x0: -740,  x1: -320 },
-      { floor: 'C', x: -1150, x0: -1300, x1: -880 },
+      { floor: 'g', x: -900, x0: -1480, x1: -120 },
+      { floor: 'B', x: -410, x0: -590, x1: -170 },
+      { floor: 'C', x: -1160, x0: -1280, x1: -1020 },
     ],
     residents: [
-      { floor: 'A', x: -1330, every: [14, 24] },
-      { floor: 'B', x: -870, every: [18, 30] },
-      { floor: 'C', x: -1300, every: [16, 28] },
-      { floor: 'D', x: -230, every: [20, 32] },
+      { floor: 'A', x: -1350, every: [14, 24] },
+      { floor: 'B', x: -540, every: [18, 30] },
+      { floor: 'C', x: -1260, every: [16, 28] },
+      { floor: 'D', x: -250, every: [20, 32] },
     ],
   },
 ];

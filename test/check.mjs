@@ -38,17 +38,22 @@ for (const f of files) {
     const a = newAgent(nav, PERCH_X, 'g');
     for (const c of MAZE.cans) {
       if (!nav.byId[c.floor]) { fail(`${tag}: can at ${c.x} is on unknown floor ${c.floor}`); continue; }
+      if (!nav.floorAt(c.x, nav.byId[c.floor].h)) fail(`${tag}: can at ${c.x} is outside its floor`);
       if (!walk(nav, a, { x: c.x, floor: nav.byId[c.floor] })) fail(`${tag}: cannot reach the can at ${c.x} on ${c.floor}`);
+      if (!walk(nav, a, { x: PERCH_X, floor: nav.byId.g })) fail(`${tag}: cannot return from the can at ${c.x}`);
       for (const t of c.loot) if (!AMMO[t]) fail(`${tag}: can at ${c.x} holds unknown trash "${t}"`);
     }
     if (!walk(nav, a, { x: PERCH_X, floor: nav.byId.g })) fail(`${tag}: cannot get back to the slingshot`);
     for (const l of nav.ladders) if (!l.top || !l.bottom) fail(`${tag}: ladder at ${l.x} does not join two floors`);
     for (const r of MAZE.ropes) {
-      const b = newAgent(nav, r.x0 - 20, nav.floorAt(r.x0 - 20, r.h).id);
+      const origin = nav.floorAt(r.x0 - 20, r.h);
+      const destination = nav.floorAt(r.x1 + 20, r.h);
+      if (!origin || !destination) { fail(`${tag}: rope at height ${r.h} has no landing`); continue; }
+      const b = newAgent(nav, r.x0 - 20, origin.id);
       let rode = false;
       for (let i = 0; i < 600 && !(b.mode === 'floor' && b.x > r.x1); i++) { stepAgent(nav, b, { mx: 1 }, 1 / 60, o); rode = rode || b.mode === 'rope'; }
-      if (!rode || b.mode !== 'floor' || b.h !== r.h) fail(`${tag}: rope at height ${r.h} does not carry the raccoon across`);
-      const g = newAgent(nav, r.x0 - 20, nav.floorAt(r.x0 - 20, r.h).id);
+      if (!rode || b.mode !== 'floor' || b.floor !== destination) fail(`${tag}: rope at height ${r.h} does not carry the raccoon across`);
+      const g = newAgent(nav, r.x0 - 20, origin.id);
       for (let i = 0; i < 300; i++) stepAgent(nav, g, { mx: 1 }, 1 / 60, { ...o, canRope: false, canFall: false });
       if (g.x > r.x0 + 0.01) fail(`${tag}: a guard can walk onto the rope at height ${r.h}`);
     }

@@ -5,7 +5,9 @@
   "scripts": {
     "serve": "node test/serve.mjs",
     "test": "node test/trial.mjs",
-    "build": "node test/check.mjs && node test/trial.mjs"
+    "build": "node test/check.mjs && node test/trial.mjs && node test/autoplay.mjs",
+    "test:replay": "node test/autoplay.mjs",
+    "test:webkit": "node test/webkit.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.49.1"

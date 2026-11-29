@@ -107,7 +107,10 @@ const GradeShader = {
 
 export function createView(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.info.autoReset = false;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
@@ -117,7 +120,7 @@ export function createView(canvas) {
   try {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.34, 0.42, 1.02);
+    bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.26, 0.42, 1.04);
     composer.addPass(bloom);
     grade = new ShaderPass(GradeShader);
     composer.addPass(grade);
@@ -157,6 +160,7 @@ export function createView(canvas) {
     v.applyQuality();
   };
   v.render = (dt, time) => {
+    renderer.info.reset();
     if (grade) grade.uniforms.time.value = time;
     if (composer && v.quality >= 1) composer.render(dt);
     else renderer.render(scene, camera);

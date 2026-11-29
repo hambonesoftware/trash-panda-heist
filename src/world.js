@@ -3,6 +3,7 @@ import { M, RB, SP, CY, CA, CO, ell, put, toon, glowMat, rimU, RoundedBoxGeometr
 import { rand, rng, lerp } from './util.js';
 import { G, ZONE, DUMP_X, DOOR_X, DOCK_Y, CAN_X, CS, THEMES, STREET_SPAN } from './config.js';
 import { artMesh } from './art.js';
+import { batchStatic } from './batch.js';
 
 function canvas(w, h, draw) {
   const c = document.createElement('canvas');
@@ -496,6 +497,14 @@ export function buildWorld(scene, view) {
     return g;
   });
   W.stores.forEach((g, i) => { g.visible = i === 0; scene.add(g); });
+  const storefronts = ['', 'storefront-bakery', 'storefront-market', 'storefront-grill']
+    .map(name => name ? artMesh(name) : null);
+  for (const front of storefronts) {
+    if (!front) continue;
+    front.position.set(1150, 0, -350);
+    front.visible = false;
+    scene.add(front);
+  }
   W.smoke = [];
   for (let i = 0; i < 5; i++) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: softDot, transparent: true, opacity: 0, depthWrite: false, color: 0xc9ccd8, fog: true }));
@@ -531,6 +540,8 @@ export function buildWorld(scene, view) {
     W.neonLight.color.setHex(th.neon);
     wall.material.map = STORE_LOOKS[i].map;
     wall.material.needsUpdate = true;
+    wall.visible = !storefronts[i];
+    storefronts.forEach((front, j) => { if (front) front.visible = j === i; });
     W.stores.forEach((g, j) => { g.visible = j === i; });
     for (const m of W.smoke) m.visible = i === 3;
   };
@@ -633,6 +644,15 @@ export function buildWorld(scene, view) {
   W.canLid.add(M(new THREE.LatheGeometry(lidProf.map(([x, y]) => new THREE.Vector2(x, y)), 36), toon(0xa9b2c6, { rim: 0.4 }), 3));
   const handle = M(new THREE.TorusGeometry(10, 2.6, 8, 16, Math.PI), 0x7f8aa2, 1.6);
   W.canLid.add(put(handle, 0, 17, 0));
+  const authoredCan = artMesh('trash-can'), authoredCanLid = artMesh('trash-can-lid');
+  if (authoredCan) {
+    authoredCan.scale.set(50/33, 124/76, 50/33);
+    can.clear().add(authoredCan);
+  }
+  if (authoredCanLid) {
+    authoredCanLid.scale.set(1.5, 1, 1.5);
+    W.canLid.clear().add(authoredCanLid);
+  }
   W.canLid.position.set(0, 123, 0);
   can.add(W.canLid);
   can.position.set(CAN_X, 0, 0);
@@ -777,6 +797,9 @@ export function buildWorld(scene, view) {
     if (!shared.has(child)) W.block.add(child);
   }
   scene.add(W.block);
+  for (const store of W.stores) batchStatic(store);
+  batchStatic(W.block, [wall, ...W.stores, ...storefronts.filter(Boolean), W.canLid, W.fan,
+    W.doorPanel, W.doorGlow, W.zoneBars]);
 
   // Static neighbors share geometry and textures. Only the active block runs
   // the door, particles and local lights.

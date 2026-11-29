@@ -79,15 +79,17 @@ export class Rig {
     for (const k in joints) this.rest[k] = joints[k].position.clone();
     this.mixer = new THREE.AnimationMixer(root);
     this.actions = {};
+    this.gaits = new Set();
     this.cur = null;
     this.name = '';
   }
 
-  add(c, loop = true) {
+  add(c, loop = true, syncGait = false) {
     const a = this.mixer.clipAction(c);
     a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
     a.clampWhenFinished = !loop;
     this.actions[c.name] = a;
+    if (syncGait) this.gaits.add(a);
     return a;
   }
 
@@ -98,6 +100,10 @@ export class Rig {
     if (this.cur === a && !restart) return a;
     const prev = this.cur;
     a.reset();
+    // Locomotion clips share the same right-foot contact phase.
+    if (!restart && this.gaits.has(prev) && this.gaits.has(a)) {
+      a.time = prev.time / prev.getClip().duration * a.getClip().duration;
+    }
     a.enabled = true;
     a.setEffectiveTimeScale(speed);
     a.setEffectiveWeight(1);

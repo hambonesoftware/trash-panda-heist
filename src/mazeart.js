@@ -5,7 +5,8 @@ import { ammoMesh } from './characters.js';
 import { rand, rng } from './util.js';
 import { ROPE_UP } from './config.js';
 import { ropeSag } from './maze.js';
-import { artMesh, fireEscapeArt } from './art.js';
+import { artMesh, fireEscapeArt, instanceArt } from './art.js';
+import { batchStatic } from './batch.js';
 
 const IRON = 0x2a2838, IRON2 = 0x3d3b52;
 
@@ -100,7 +101,7 @@ const WINDOW = {
   },
 };
 
-function tenementWall(group, W, S, facade) {
+function tenementWall(group, W, S, facade, nav, style) {
   if (facade) {
     facade.traverse(node => { node.castShadow = false; });
     group.add(put(facade, -900, 0, -88));
@@ -133,9 +134,11 @@ function tenementWall(group, W, S, facade) {
   W.windowMats = [litMat];
   W.roomMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 1.2, 0.85), toneMapped: false });
   W.windows = [];
-  const windowFrames = facade ? new THREE.Group() : group;
+  const authoredFrame = style > 0 && artMesh(['', 'window-bakery', 'window-market', 'window-grill'][style]);
+  const windowFrames = (facade && style === 0) || authoredFrame ? new THREE.Group() : group;
+  const rows = [...new Set(nav.floors.map(floor => floor.h + 150))].sort((a, b) => a - b);
   let n = 0;
-  for (const y of [150, 410, 670]) for (let x = -1560; x <= -240; x += S.step) {
+  for (const y of rows) for (let x = -1560; x <= -240; x += S.step) {
     if (Math.abs(x + 168) < 40) continue;
     const kind = (n++ * 7 + (y > 400 ? 3 : 0)) % 5;
     const e = WINDOW[S.win](windowFrames, S, x, y);
@@ -143,6 +146,10 @@ function tenementWall(group, W, S, facade) {
     pane.position.set(x, y, -65.5);
     group.add(pane);
     W.windows.push({ x, y, pane, ...e });
+  }
+  if (authoredFrame) {
+    instanceArt(group, ['','window-bakery','window-market','window-grill'][style],
+      W.windows.map(win => new THREE.Matrix4().makeTranslation(win.x, win.y, -72)));
   }
 }
 
@@ -204,10 +211,14 @@ function trashCan(scene, c, floor) {
   const g = new THREE.Group();
   const prof = [[0, 0], [27, 0], [28.5, 3], [29, 20], [30.5, 22], [29.4, 24.5], [30, 44], [31.5, 46], [30.4, 48.5], [31, 70], [33, 72.5], [33, 76], [0, 76]];
   g.add(M(new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 28), toon(0x8d98b0, { rim: 0.6 }), 2.4));
+  const authoredCan = artMesh('trash-can');
+  if (authoredCan) g.clear().add(authoredCan);
   const lid = new THREE.Group();
   const lidProf = [[0, 0], [36, 0], [36, 4], [33, 6.5], [24, 10], [12, 12], [0, 12.5]];
   lid.add(M(new THREE.LatheGeometry(lidProf.map(([x, y]) => new THREE.Vector2(x, y)), 28), toon(0xa2acc2, { rim: 0.4 }), 2.4));
   lid.add(put(M(new THREE.TorusGeometry(7, 2, 8, 14, Math.PI), 0x7f8aa2, 1.4), 0, 12, 0));
+  const authoredLid = artMesh('trash-can-lid');
+  if (authoredLid) lid.clear().add(authoredLid);
   lid.position.set(0, 76, 0);
   g.add(lid);
   const peek = new THREE.Group();
@@ -325,13 +336,12 @@ function buildResident(def, floor, W, group) {
 export function buildMaze(scene, nav, mazeCfg, style = 0) {
   const group = new THREE.Group();
   const W = { cans: [], wash: [], lamps: [], residents: [], group };
-  const midnight = style === 0;
-  const facade = midnight && artMesh("facade");
-  tenementWall(group, W, APARTMENTS[style], facade);
+  const facade = artMesh(['facade', 'facade-bakery', 'facade-market', 'facade-grill'][style]);
+  tenementWall(group, W, APARTMENTS[style], facade, nav, style);
   const tints = { A: 0xd0d6ee, B: 0xe8d6c4, C: 0xd0d6ee, D: 0xe8d6c4 };
   for (const f of nav.floors) {
     if (f.id === 'g') continue;
-    if (!(midnight && fireEscapeArt(group, f))) fireEscape(group, f, tints[f.id] || 0xffffff);
+    if (!fireEscapeArt(group, f)) fireEscape(group, f, tints[f.id] || 0xffffff);
     else {
       for (const x of [f.x0 + 3, f.x1 - 3]) {
         group.add(put(RB(7, ROPE_UP + 16, 7, IRON2, 1.8, 2), x, f.h + (ROPE_UP + 16) / 2, 40));
@@ -355,15 +365,22 @@ export function buildMaze(scene, nav, mazeCfg, style = 0) {
   }
 
   // props: a few flower boxes and an AC unit give the floors some life
-  for (const [x, h] of [[-1400, 260], [-640, 260], [-1000, 520], [-460, 520]]) {
-    group.add(put(RB(70, 16, 20, 0x7a4b34, 1.8, 3), x, h + 104, -62));
-    for (let i = -1; i <= 1; i++) group.add(put(ell(11, 1, 0.9, 1, i ? 0x4f9a5c : 0xe86a8c, 1.5), x + i * 20, h + 118, -62));
+  for (const [targetX, floorId] of [[-1400, 'A'], [-640, 'B'], [-1000, 'C'], [-460, 'D']]) {
+    const row = nav.byId[floorId].h + 150;
+    const tierWindows = W.windows.filter(opening => opening.y === row);
+    const opening = tierWindows.reduce((best, next) => Math.abs(next.x - targetX) < Math.abs(best.x - targetX) ? next : best);
+    const x = opening.x, y = opening.y + opening.bottom;
+    group.add(put(RB(70, 16, 20, 0x7a4b34, 1.8, 3), x, y, -62));
+    for (let i = -1; i <= 1; i++) group.add(put(ell(11, 1, 0.9, 1, i ? 0x4f9a5c : 0xe86a8c, 1.5), x + i * 20, y + 14, -62));
   }
   group.add(put(RB(90, 60, 44, 0x8f96ac, 2.2, 6), -1420, 430, -50));
 
   for (const def of mazeCfg.residents || []) {
     W.residents.push(buildResident(def, nav.byId[def.floor], W, group));
   }
+
+  batchStatic(group, [...W.cans.map(c => c.group), ...W.wash, ...W.windows.map(w => w.pane),
+    ...W.residents.flatMap(r => [r.outer, r.room]), ...W.lamps.map(l => l.bulb)]);
 
   scene.add(group);
   W.update = (dt, t) => {

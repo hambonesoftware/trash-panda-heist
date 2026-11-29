@@ -12,16 +12,8 @@ The camera follows across adjacent blocks. The ground, sky, city layers, and dir
 
 The screenshot fixtures include the crossing and arrival in `node test/shots.mjs`. The browser suite checks all four crossings, world-position and camera continuity, day rollover, pausing during travel, and mouse aiming on a later block. Run it with `npm run build`.
 
-The final full run passed 84 of 85 checks. Desktop controls, street crossings, and phone portrait and landscape controls passed with no console errors. All ten autoplay games finished, with six wins against an eight-win gate. The earlier run won eight, so the existing autoplay inconsistency remains a production-readiness gap. The touch split fixture now holds the simulation while delivering the tap so the projectile can remain airborne under software rendering.
+The release pass adds distinct Bakery, Market, and Dinner layouts, a Blender architecture kit for their facades, window surrounds, storefronts, and trash cans, instanced fire escapes and windows, and batching of fixed decoration. Locomotion clips articulate supporting and recovering feet, and guard gait transitions share stride phase. Ground contact remains approximate during turns and speed changes. [Release captures and validation](../release/README.md)
 
-A separate mobile check passed touch aiming after arriving on the next block, pause/resume while crossing, and the visibility of the meal-time controls. These checks use Chrome with SwiftShader. Physical iPhone and iPad Safari validation remains pending.
+Cosmetic effects use a separate random stream. Seeded game resets clear prior input, animation counters and physics pair caches. `npm run test:replay` checks the ten-game win gate, then replays the same seeds in reverse after unrelated gameplay and compares the complete results.
 
-## Next production pass
-
-The four existing boards share their platform heights and spans. Each needs a distinct route, escape options, and a deliberate combination of stealth and projectile challenges. Build and test those layouts before authoring the final surrounding architecture.
-
-Carry the Blender material and geometry treatment into the bakery, market, and grill. Use a reusable kit of walls, windows, rooflines, loading docks, fire escapes, and props, with landmark silhouettes and controlled variation in each location. Keep playable surfaces, cans, and patrols readable against the backdrop.
-
-Tune contact shadows, surface roughness, and window and sign brightness together at gameplay distance. Character polish should focus on foot contact, hand grips, turn transitions, facial acting, and consistent proportions across the raccoon and guards.
-
-Measure frame time, texture memory, and draw calls on physical iPhone and iPad Safari. Batch repeated geometry, prepare distance variants, and evaluate GPU-compressed textures against load time and memory measurements. The loader supports geometry and texture decoders. [Three.js instancing](https://threejs.org/docs/pages/InstancedMesh.html) · [Three.js model loading](https://threejs.org/docs/pages/GLTFLoader.html)
+The browser coverage includes Chrome touch emulation and WebKit engine compatibility. Physical iPhone and iPad Safari validation remains pending.

@@ -34,6 +34,9 @@ export function artMesh(name) {
 
 export function artReady() {
   return ['raccoon.head', 'raccoon.body', 'worker.head', 'facade', 'fire-escape', 'dumpster',
+    'facade-bakery', 'facade-market', 'facade-grill', 'window-bakery', 'window-market', 'window-grill',
+    'storefront-bakery', 'storefront-market', 'storefront-grill',
+    'trash-can', 'trash-can-lid',
     'dumpster-lid', 'slingshot', 'crate', 'carton', 'ammo-can', 'ammo-bottle', 'ammo-bag']
     .every(name => sockets.has(socketName(name)));
 }
@@ -91,25 +94,31 @@ export function skinRaccoon(root, joints) {
   }
 }
 
-export function fireEscapeArt(group, floor) {
-  const section = sockets.get('fire-escape');
+export function instanceArt(group, name, transforms) {
+  const section = sockets.get(socketName(name));
   if (!section) return false;
   section.updateMatrixWorld(true);
-  const width = floor.x1 - floor.x0;
-  const count = Math.ceil(width / 100);
-  const step = width / count;
-  const tile = new THREE.Matrix4();
   const matrix = new THREE.Matrix4();
   section.traverse(mesh => {
     if (!mesh.isMesh) return;
-    const batch = new THREE.InstancedMesh(mesh.geometry, mesh.material, count);
+    const batch = new THREE.InstancedMesh(mesh.geometry, mesh.material, transforms.length);
+    batch.castShadow = mesh.castShadow;
     batch.receiveShadow = true;
-    for (let i = 0; i < count; i++) {
-      tile.makeScale(step / 100, 1, 1);
-      tile.setPosition(floor.x0 + (i + .5) * step, floor.h, 0);
-      batch.setMatrixAt(i, matrix.multiplyMatrices(tile, mesh.matrixWorld));
+    for (let i = 0; i < transforms.length; i++) {
+      batch.setMatrixAt(i, matrix.multiplyMatrices(transforms[i], mesh.matrixWorld));
     }
+    batch.instanceMatrix.needsUpdate = true;
     group.add(batch);
   });
   return true;
+}
+
+export function fireEscapeArt(group, floor) {
+  const width = floor.x1 - floor.x0;
+  const count = Math.ceil(width / 100), step = width / count;
+  const transforms = Array.from({ length: count }, (_, i) => {
+    const matrix = new THREE.Matrix4().makeScale(step / 100, 1, 1);
+    return matrix.setPosition(floor.x0 + (i + .5) * step, floor.h, 0);
+  });
+  return instanceArt(group, 'fire-escape', transforms);
 }
